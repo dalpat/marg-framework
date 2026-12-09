@@ -1,0 +1,13 @@
+node_modules/
+dist/
+coverage/
+*.tsbuildinfo
+.env
+.env.*
+!.env.example
+*.sqlite
+*.log
+.DS_Store
+
+# Throwaway test output
+spikes/**/cases/

@@ -1,0 +1,14 @@
+{
+  "name": "lintel-spike-kysely",
+  "private": true,
+  "type": "module",
+  "description": "Throwaway tests: Kysely type-check speed and SQLite table changes",
+  "dependencies": {
+    "@types/better-sqlite3": "9.6.0",
+    "@types/node": "26.6.11",
+    "better-sqlite3": "13.2.0",
+    "kysely": "0.29.9",
+    "ts59": "npm:typescript@5.9.3",
+    "typescript": "7.0.2"
+  }
+}
