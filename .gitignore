@@ -11,3 +11,6 @@ coverage/
 
 # Throwaway test output
 spikes/**/cases/
+
+# Built copy of starter/ inside the package
+packages/marg/starter/

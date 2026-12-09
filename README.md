@@ -23,7 +23,7 @@ pnpm lint        # lint and format check (Biome)
 
 ```
 packages/   packages/marg: the one published package (imported as marg/http, marg/orm, …)
-starter/    the app template used by `marg new` (coming soon)
+starter/    the app template used by `marg new` (copied into the package at build time)
 docs/       design, philosophy and research
 spikes/     throwaway experiments (not part of the framework)
 ```

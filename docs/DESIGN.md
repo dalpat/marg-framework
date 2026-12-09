@@ -161,6 +161,8 @@ Route.group({ middleware: ['auth'] }, () => {
 
 **Nest decorators are still allowed** (`@Get`, `@Post`…) for teams that prefer them.
 
+**How route files reach Nest:** at startup, Marg applies Nest's own decorators (`@Controller`, `@Get`…) to the controller classes, using the routes from the route files. Nest then handles every request itself, so guards, pipes, interceptors and exception filters keep working. Marg never registers routes on Express directly.
+
 ---
 
 ## 7. Services: facades by default
@@ -180,6 +182,19 @@ const userId = Auth.id()
 ```ts
 constructor(private cache: CacheManager) {}
 ```
+
+**A class with constructor parameters needs Nest's `@Injectable()`.** TypeScript only records constructor parameter types on decorated classes, so Nest can't inject without it. (Laravel PHP needs nothing, because PHP keeps types at runtime. Laravel Rust needs `Inject<T>` plus registration, and Laravel Go wires services by hand.)
+
+```ts
+@Injectable()
+export class PostController extends Controller {
+  constructor(private posts: PostService) {
+    super()
+  }
+}
+```
+
+Marg checks this at start-up. A class with constructor parameters and no decorator stops the app with a clear message ("PostController … needs @Injectable()"), instead of silently getting `undefined`. A `resolve(Class)` helper (like Laravel's `resolve()`) may come later.
 
 ---
 
@@ -477,7 +492,7 @@ marg new my-app --git
 ```
 marg new my-app              create a new app
 marg dev                     development: watch files, backend + Vite frontend, regenerate the API client and db:types
-marg serve                   run the backend only, in watch mode (API work, no frontend)
+marg serve                   run the backend only, in watch mode (API work, no frontend): the TypeScript 7 compiler watches, Node restarts on changes
 marg start                   production: run the built app
 marg build                   build backend + frontend for deploy (also saves the discovery manifest)
 
@@ -525,6 +540,7 @@ test('a verified user can create a post', async () => {
 | Topic            | Choice                                                                                                         |
 | ---------------- | -------------------------------------------------------------------------------------------------------------- |
 | Base             | NestJS                                                                                                         |
+| HTTP engine      | Express (Nest's default, widest package support). Fastify may come later as an option                          |
 | Language         | TypeScript (strict mode). **TypeScript 7 recommended** (4–8× faster type checks in our tests); 5.9 still works |
 | Runtime          | Node.js (current LTS)                                                                                          |
 | Query builder    | Kysely (version pinned, hidden behind the model layer)                                                         |
@@ -567,7 +583,7 @@ packages/
       testing/          marg/testing     test app, HTTP helpers, fakes, factories
       client/           marg/client      typed API client generator
       cli/              the `marg` command (not imported)
-starter/                the template used by `marg new`
+starter/                the template used by `marg new` (shipped inside the `marg` package, so it always matches the installed version and works offline)
 docs/                   framework docs (shipped inside the package too)
 ```
 
@@ -606,6 +622,8 @@ docs/                   framework docs (shipped inside the package too)
 
 ### Decided (moved from open questions)
 
+- Constructor injection (2026-12-09): **Nest's `@Injectable()`** on classes with constructor parameters, plus a **start-up check** with a clear error when it is missing (section 7).
+- Step 2 choices (2026-12-09): **Express** under Nest; route files reach Nest by **applying Nest decorators at startup**; `marg serve` uses **TS 7 compiler watch + Node restart** (Node's type stripping can't handle decorators or Nest's injection data); the **starter ships inside the `marg` package**.
 - Name: **Marg** (Hindi for "the path, the way"). CLI `marg`.
 - Packaging: **one npm package, `marg`**, like Laravel ships one package in PHP, Rust and Go. Parts are imported as `marg/<part>` (section 17).
 - Query builder: **Kysely** (see [research/KYSELY.md](research/KYSELY.md)).

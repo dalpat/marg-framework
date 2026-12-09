@@ -1,0 +1,23 @@
+{
+  "name": "marg-app",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "serve": "marg serve"
+  },
+  "engines": {
+    "node": ">=24"
+  },
+  "dependencies": {
+    "@nestjs/common": "12.6.3",
+    "@nestjs/core": "12.6.3",
+    "@nestjs/platform-express": "12.6.3",
+    "marg": "0.0.0",
+    "reflect-metadata": "0.2.2",
+    "rxjs": "7.8.2"
+  },
+  "devDependencies": {
+    "@types/node": "26.6.11",
+    "typescript": "7.0.2"
+  }
+}

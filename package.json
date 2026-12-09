@@ -9,13 +9,13 @@
     "node": ">=24"
   },
   "scripts": {
-    "build": "tsc --build",
+    "build": "tsc --build && node packages/marg/scripts/copy-starter.js",
     "typecheck": "tsc --build --noEmit",
-    "test": "vitest run",
+    "test": "tsc --project packages/marg/tests/tsconfig.json && vitest run",
     "test:watch": "vitest",
     "lint": "biome check .",
     "format": "biome check --write .",
-    "clean": "rm -rf packages/*/dist packages/*/*.tsbuildinfo"
+    "clean": "rm -rf packages/*/dist packages/*/*.tsbuildinfo packages/marg/starter"
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.10",
