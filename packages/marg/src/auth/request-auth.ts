@@ -12,6 +12,7 @@ import {
   HttpException,
   UnauthorizedException,
 } from '@nestjs/common'
+import { currentTime } from '../core/clock.js'
 import { currentFacadeRoot } from '../core/facade.js'
 import { currentRequest } from '../core/request-context.js'
 import { tableName } from '../orm/table-info.js'
@@ -39,6 +40,17 @@ export interface AuthRuntime {
   readonly userModel: UserModelClass | undefined
   /** The app's own `auth.user` hook, tried when no token or session gives a user. */
   readonly findUser: AuthOptions['user']
+  /** `marg/testing`'s `actingAs()`: the user a test request acts as, if any. @internal */
+  actingAs?: ((request: AuthHttpRequest) => Promise<ActingAs | undefined>) | undefined
+}
+
+/** A test request's user, from `marg/testing`'s `actingAs()`. @internal */
+export interface ActingAs {
+  readonly user: object
+  /** The token `tokenCan()` asks (`actingAs(user, { abilities })`), or `null`: like a session. */
+  readonly token: object | null
+  /** `Auth.logout()` ends it. */
+  stop(): void
 }
 
 /** The token under which the running app's auth parts are bound. @internal */
@@ -66,6 +78,8 @@ export class RequestAuth {
   bearer = false
   /** The user was logged in by the remember-me cookie on this request. */
   viaRemember = false
+  /** A test's `actingAs()` gave the user. */
+  actingAs: ActingAs | undefined
 
   constructor(
     readonly runtime: AuthRuntime,
@@ -128,7 +142,7 @@ function hasUser(request: AuthHttpRequest) {
 }
 
 function nowSeconds() {
-  return Math.floor(Date.now() / 1000)
+  return Math.floor(currentTime() / 1000)
 }
 
 /** A user id from a cookie or a row: numbers stay numbers. */
@@ -195,6 +209,13 @@ export class AuthenticateRequests implements CanActivate {
     if (request[stateKey] !== undefined) return true
     const state = new RequestAuth(this.runtime, request, http.getResponse<CookieResponse>())
     request[stateKey] = state
+
+    const acting = await this.runtime.actingAs?.(request)
+    if (acting !== undefined) {
+      setAccess(acting.user, acting.token)
+      state.actingAs = acting
+      request.user = acting.user
+    }
 
     const authorization = header(request, 'authorization')
     if (authorization !== undefined && /^Bearer\s/i.test(authorization)) {
@@ -402,6 +423,7 @@ export async function attempt(email: string, password: string, remember: boolean
 /** Logs out: ends the session (or deletes the Bearer token the request used). */
 export async function logout() {
   const state = currentRequestAuth('Auth.logout()')
+  state.actingAs?.stop()
   const user = state.request.user as
     | {
         rememberToken?: string | null

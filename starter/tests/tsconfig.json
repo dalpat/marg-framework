@@ -1,0 +1,18 @@
+{
+  "extends": "../tsconfig.json",
+  "compilerOptions": {
+    "rootDir": "..",
+    "noEmit": true
+  },
+  "include": [
+    ".",
+    "../bootstrap",
+    "../config",
+    "../database/factories",
+    "../database/migrations",
+    "../database/seeders",
+    "../database/types.ts",
+    "../routes",
+    "../src"
+  ]
+}

@@ -1,3 +1,8 @@
+import { existsSync, readdirSync } from 'node:fs'
+import { join } from 'node:path'
+import { pathToFileURL } from 'node:url'
+import type { AppCode } from '../core/discovery.js'
+
 /**
  * Seeders fill the database with data, like Laravel's. `marg db:seed` runs
  * `database/seeders/DatabaseSeeder.ts` (or the one you name), in one transaction.
@@ -69,4 +74,44 @@ export async function runSeeder(seeder: Seeder, report: SeederReporter | undefin
   } finally {
     reporter = before
   }
+}
+
+/**
+ * Loads `database/seeders/<name>` (default `DatabaseSeeder`), and the names of every seeder there
+ * (so a seeder that calls another one can be printed by name). @internal
+ */
+export async function findSeeder(code: AppCode, name = 'DatabaseSeeder') {
+  const folder = join(code.directory, 'database', 'seeders')
+  const files = existsSync(folder)
+    ? readdirSync(folder).filter(
+        (file) => file.endsWith(code.extension) && !file.endsWith(`.d${code.extension}`),
+      )
+    : []
+  const file = files.find((candidate) => candidate === `${name}${code.extension}`)
+  if (file === undefined) {
+    const known = files.map((candidate) => candidate.slice(0, -code.extension.length))
+    throw new Error(
+      `There is no seeder database/seeders/${name}${code.extension}.` +
+        (known.length > 0 ? ` The seeders are: ${known.join(', ')}.` : '') +
+        ` Create one with \`marg make:seeder ${name}\`.`,
+    )
+  }
+
+  const names = new Map<Seeder, string>()
+  let wanted: Seeder | undefined
+  for (const candidate of files) {
+    const exports: { default?: unknown } = await import(pathToFileURL(join(folder, candidate)).href)
+    const seederOfFile = exports.default
+    if (!isSeeder(seederOfFile)) {
+      if (candidate === file) {
+        throw new Error(
+          `database/seeders/${candidate} must end with \`export default seeder(async () => { … })\` (from 'marg/orm').`,
+        )
+      }
+      continue
+    }
+    names.set(seederOfFile, candidate.slice(0, -code.extension.length))
+    if (candidate === file) wanted = seederOfFile
+  }
+  return { seeder: wanted as Seeder, names }
 }

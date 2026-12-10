@@ -2,6 +2,7 @@
  * Reading cookies from a request and adding them to a response (Express's), with no extra package.
  * @internal
  */
+import { currentTime } from '../core/clock.js'
 
 export interface CookieOptions {
   /** Seconds until the cookie expires; `undefined`: when the browser closes; `0`: delete it now. */
@@ -45,7 +46,7 @@ export function cookieHeader(name: string, value: string, options: CookieOptions
   const parts = [`${name}=${encodeURIComponent(value)}`, `Path=${options.path ?? '/'}`]
   if (options.maxAge !== undefined) {
     parts.push(`Max-Age=${Math.max(0, Math.floor(options.maxAge))}`)
-    const expires = new Date(Date.now() + Math.max(0, options.maxAge) * 1000)
+    const expires = new Date(currentTime() + Math.max(0, options.maxAge) * 1000)
     parts.push(`Expires=${(options.maxAge <= 0 ? new Date(0) : expires).toUTCString()}`)
   }
   if (options.domain !== undefined && options.domain !== '') parts.push(`Domain=${options.domain}`)

@@ -6,6 +6,16 @@ import { type LogLevel, type LogSettings, logLevels } from './settings.js'
 /** The context of a log line: any values, written as JSON. */
 export type LogContext = Readonly<Record<string, unknown>>
 
+/** A line that was logged, as `Log.fake()` keeps it. */
+export interface LoggedLine {
+  readonly level: LogLevel
+  /** The message, with `{key}` parts filled in from the context. */
+  readonly message: string
+  readonly context: LogContext
+  /** The id of the request it was logged in (`X-Request-Id`), if any. */
+  readonly requestId: string | undefined
+}
+
 /** One log line, before it is written. */
 interface LogRecord {
   readonly time: Date
@@ -39,6 +49,9 @@ export class LogManager {
   private readonly minimum: number
   private readonly writers: Writer[]
   private readonly sharedContext: Record<string, unknown> = {}
+  private readonly listeners = new Set<(line: LoggedLine) => void>()
+  /** The lines kept by `fake()`. */
+  private faked: LoggedLine[] | undefined
 
   /** @internal `startApp` makes it from `Config.log`. */
   constructor(
@@ -118,8 +131,82 @@ export class LogManager {
     return this.writers.length > 0 && logLevels.indexOf(level) <= this.minimum
   }
 
+  /**
+   * For tests: from now on, every line (of any level) is kept instead of written. Check them with
+   * `assertLogged()`, `assertNotLogged()` and `assertNothingLogged()`.
+   *
+   * ```ts
+   * Log.fake()
+   * await app.postJson('/api/orders', order)
+   * Log.assertLogged('info', 'Order placed')
+   * ```
+   */
+  fake(): void {
+    this.faked ??= []
+  }
+
+  /** The lines kept since `Log.fake()` (of one level, when given). */
+  logged(level?: LogLevel): readonly LoggedLine[] {
+    const lines = this.fakedLines('logged')
+    return level === undefined ? [...lines] : lines.filter((line) => line.level === level)
+  }
+
+  /** Fails unless a line of `level` whose message contains `messagePart` was logged. */
+  assertLogged(level: LogLevel, messagePart: string): void {
+    const lines = this.fakedLines('assertLogged')
+    if (lines.some((line) => line.level === level && line.message.includes(messagePart))) return
+    throw logAssertionError(
+      `Expected a ${level} line containing ${JSON.stringify(messagePart)}, but none was logged.`,
+      lines,
+    )
+  }
+
+  /** Fails when a line of `level` whose message contains `messagePart` was logged. */
+  assertNotLogged(level: LogLevel, messagePart: string): void {
+    const lines = this.fakedLines('assertNotLogged')
+    const found = lines.filter((line) => line.level === level && line.message.includes(messagePart))
+    if (found.length === 0) return
+    throw logAssertionError(
+      `Expected no ${level} line containing ${JSON.stringify(messagePart)}, but one was logged.`,
+      found,
+    )
+  }
+
+  /** Fails when anything was logged since `Log.fake()`. */
+  assertNothingLogged(): void {
+    const lines = this.fakedLines('assertNothingLogged')
+    if (lines.length === 0) return
+    throw logAssertionError('Expected nothing to be logged.', lines)
+  }
+
+  /** Calls `listener` with every line from now on, whatever `LOG_LEVEL` says. @internal */
+  listen(listener: (line: LoggedLine) => void): () => void {
+    this.listeners.add(listener)
+    return () => this.listeners.delete(listener)
+  }
+
+  private fakedLines(method: string): readonly LoggedLine[] {
+    if (this.faked === undefined) throw new Error(`Call Log.fake() before Log.${method}().`)
+    return this.faked
+  }
+
   /** Writes a line. `target` names who wrote it (Nest's logger context). @internal */
   write(level: LogLevel, message: string, context?: LogContext, target?: string): void {
+    if (this.faked !== undefined || this.listeners.size > 0) {
+      const request = currentRequest()
+      const all = { ...this.sharedContext, ...request?.logContext, ...context }
+      const line: LoggedLine = {
+        level,
+        message: interpolate(message, all),
+        context: all,
+        requestId: request?.id,
+      }
+      for (const listener of this.listeners) listener(line)
+      if (this.faked !== undefined) {
+        this.faked.push(line)
+        return
+      }
+    }
     if (!this.isEnabled(level)) return
     const request = currentRequest()
     const record: LogRecord = {
@@ -148,6 +235,20 @@ export class LogManager {
   async close(): Promise<void> {
     for (const writer of this.writers) await writer.close?.()
   }
+}
+
+function logAssertionError(problem: string, lines: readonly LoggedLine[]) {
+  const shown = lines.slice(-20).map((line) => `  ${line.level.toUpperCase()}: ${line.message}`)
+  const error = new Error(
+    [
+      problem,
+      lines.length === 0 ? 'Nothing was logged.' : 'Logged lines:',
+      ...(lines.length > 20 ? [`  … ${lines.length - 20} more before these`] : []),
+      ...shown,
+    ].join('\n'),
+  )
+  error.name = 'AssertionError'
+  return error
 }
 
 /** `{"time":…,"level":"info","message":…,"context":{…},"request":{"id":…,"method":…,"path":…}}` */

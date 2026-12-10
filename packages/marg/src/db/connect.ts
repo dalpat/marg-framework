@@ -20,6 +20,19 @@ import {
   type ServerSettings,
 } from './settings.js'
 
+/** How `openDatabase` opens the database. */
+export interface OpenOptions {
+  /** Called with each query's SQL (with `?` for values) and time. */
+  readonly onQuery?: (sql: string, milliseconds: number) => void
+  /**
+   * `marg/testing`, SQLite in memory: start from this copy of a database (`serialize()`).
+   * @internal
+   */
+  readonly sqliteImage?: Buffer
+  /** `marg/testing`: gets the SQLite database when it opens (to copy it). @internal */
+  readonly onSqliteOpen?: (database: { serialize(): Buffer }) => void
+}
+
 /**
  * Opens a connection pool (Kysely) for the settings. Nothing connects until the first query;
  * `checkConnection` makes one. A SQLite file that does not exist is not created here: that is
@@ -28,12 +41,12 @@ import {
 export async function openDatabase(
   settings: ConnectionSettings,
   appFolder: string,
-  options: { onQuery?: (sql: string, milliseconds: number) => void } = {},
+  options: OpenOptions = {},
 ): Promise<AnyKysely> {
   if (settings.driver === 'sqlite' && settings.file !== ':memory:' && !existsSync(settings.file)) {
     throw missingDatabase(settings)
   }
-  const dialect = await createDialect(settings, appFolder)
+  const dialect = await createDialect(settings, appFolder, options)
   const { onQuery } = options
   return new Kysely({
     dialect: withClearErrors(dialect, settings),
@@ -82,7 +95,11 @@ export async function createDatabase(settings: ConnectionSettings, appFolder: st
   }
 }
 
-async function createDialect(settings: ConnectionSettings, appFolder: string): Promise<Dialect> {
+async function createDialect(
+  settings: ConnectionSettings,
+  appFolder: string,
+  options: OpenOptions = {},
+): Promise<Dialect> {
   switch (settings.driver) {
     case 'sqlite': {
       const { default: Database } = await importDriver<typeof import('better-sqlite3')>(
@@ -91,10 +108,12 @@ async function createDialect(settings: ConnectionSettings, appFolder: string): P
       )
       return new SqliteDialect({
         database: async () => {
-          const database = new Database(settings.file, {
-            fileMustExist: settings.file !== ':memory:',
-          })
+          const database =
+            options.sqliteImage === undefined
+              ? new Database(settings.file, { fileMustExist: settings.file !== ':memory:' })
+              : new Database(options.sqliteImage)
           if (settings.foreignKeys) database.pragma('foreign_keys = ON')
+          options.onSqliteOpen?.(database)
           return database
         },
       })

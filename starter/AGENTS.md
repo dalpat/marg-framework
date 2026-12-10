@@ -10,6 +10,7 @@ marg dev                # run the app and the frontend on one URL, with hot relo
 marg serve              # run the app (backend only); it restarts when a file changes
 marg build              # build for production: dist/ (and the frontend: public/build/)
 marg start              # run the built app (production)
+marg test               # run the tests once (`marg test --watch`, `marg test tests/feature/posts`)
 marg make:migration create_posts_table   # new migration in database/migrations
 marg migrate            # run the migrations that have not run yet
 marg migrate:rollback   # undo the last batch of migrations
@@ -51,6 +52,8 @@ resources/js/               the frontend (React + TypeScript): main.tsx starts i
 resources/css/app.css       styles (Tailwind)
 resources/views/app.html    the HTML page the frontend runs in
 public/                     files served as they are (public/build/: the built frontend)
+tests/feature/              feature tests (requests to the app): posts.test.ts
+tests/unit/                 unit tests (plain functions and classes, no app)
 ```
 
 ## Add an endpoint
@@ -649,6 +652,49 @@ Log.withContext({ tenant: tenant.id }) // added to every later line of this requ
 - Server errors (5xx) are logged with their stack; 4xx are not. SQL queries are `debug` lines.
 - Nest's `new Logger('X').log(…)` writes through the same logger. Keys like `password` or
   `token` are written as `[hidden]`.
+
+## Testing
+
+```ts
+// tests/feature/posts.test.ts
+import { test } from 'marg/testing'
+import { User } from '../../src/models/User.js'
+
+test('a user can create a post', async ({ app }) => {
+  const user = await User.factory().create()
+
+  const response = await app.actingAs(user).postJson('/api/posts', { title: 'Hi' })
+
+  response.assertCreated().assertJsonPath('title', 'Hi')
+  await app.assertDatabaseHas('posts', { title: 'Hi', userId: user.id })
+})
+```
+
+- `marg test` runs Vitest. Import `test` (and `expect`, `describe`, `vi`) from `marg/testing`.
+- Each test that asks for `app` gets its own app: its own database transaction (undone after the
+  test), memory cache and sessions, and clock. No setup code. SQLite runs in memory; PostgreSQL
+  and MySQL use a copy per worker (`<db>_test_1`, …), made and migrated by `marg test`.
+- Requests: `get`, `getJson`, `post` (form), `postJson`, `put(Json)`, `patch(Json)`,
+  `delete(Json)`; `withHeader`, `withHeaders`, `withToken`, `withCookie`. Cookies are kept between
+  requests (a browser); CSRF passes on its own. A second browser: `app.newBrowser()`.
+- Checks chain: `assertOk`, `assertCreated`, `assertNoContent`, `assertNotFound`,
+  `assertUnauthorized`, `assertForbidden`, `assertUnprocessable`, `assertTooManyRequests`,
+  `assertStatus(n)`, `assertInvalid(['title'])` or `({ title: 'required' })`, `assertValid`,
+  `assertJson({ … })` (part), `assertExactJson`, `assertJsonPath('data.0.id', 1)`,
+  `assertJsonCount(3)`, `assertHeader`, `assertCookie`. Read: `response.json<T>()`, `.status`.
+- Auth: `app.actingAs(user)` (`{ abilities: ['posts:read'] }` for a token),
+  `await app.assertAuthenticated(user)`, `await app.assertGuest()`.
+- Database (await these): `assertDatabaseHas('posts', { title: 'Hi' })`, `assertDatabaseMissing`,
+  `assertDatabaseCount('posts', 3)`, `assertDatabaseEmpty`, `assertModelExists(post)`,
+  `assertModelMissing`. Factories work in tests; `await app.seed()` (or `app.seed('PostSeeder')`).
+- Time: `app.travel('25 hours')`, `app.travelTo(date)`, `app.freezeTime()`, `app.travelBack()`.
+  Time stands still after a travel. Timestamps, cache, sessions, tokens and the rate limiter follow
+  it. In app code use `now()` from `marg/core` (not `new Date()`), so tests can move it.
+- Logs: `Log.fake()`, then `Log.assertLogged('error', 'part of the message')`,
+  `Log.assertNotLogged`, `Log.assertNothingLogged()`. Test output is quiet; set `LOG_LEVEL` to see
+  logs. A failed check on a 500 shows the error the app logged.
+- Settings: `APP_ENV=testing`, `CACHE_STORE=memory`, `SESSION_DRIVER=memory`, `BCRYPT_ROUNDS=4`.
+  `.env.testing` (if there) is read instead of `.env`; real environment variables win.
 
 ## Frontend
 

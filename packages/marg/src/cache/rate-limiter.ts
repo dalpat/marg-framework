@@ -2,11 +2,12 @@
  * The rate limiter, like Laravel's `RateLimiter`: count attempts per key (for example
  * `login:asha@example.com|127.0.0.1`), and stop after too many in a time window.
  */
+import { currentTime } from '../core/clock.js'
 import { createFacade } from '../core/facade.js'
 import type { Repository } from './repository.js'
 
 function nowSeconds() {
-  return Math.floor(Date.now() / 1000)
+  return Math.floor(currentTime() / 1000)
 }
 
 /** The rate limiter of a running app. Use it through the `RateLimiter` facade. */

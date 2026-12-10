@@ -1,6 +1,7 @@
-import type { Kysely } from 'kysely'
+import type { ControlledTransaction, Kysely } from 'kysely'
 import { createFacade } from '../core/facade.js'
 import type { TableColumns } from './columns.js'
+import type { OpenOptions } from './connect.js'
 import { DatabaseConfigError } from './errors.js'
 import type { AnyKysely } from './schema.js'
 import { currentScope, runInScope } from './scope.js'
@@ -44,6 +45,10 @@ export class DatabaseManager {
   private closing: Promise<void> | undefined
   private columns: Promise<TableColumns> | undefined
   private replayedColumns: (() => TableColumns) | undefined
+  /** `marg/testing`: the test's transaction. Every query goes to it, and it is never committed. */
+  private testTransaction: ControlledTransaction<DatabaseTables> | undefined
+  /** Gives each savepoint its own name. */
+  private savepoints = 0
 
   /** @internal Use `DatabaseManager.connect()`. */
   constructor(
@@ -52,11 +57,7 @@ export class DatabaseManager {
   ) {}
 
   /** @internal Connects, and checks the connection with one query. */
-  static async connect(
-    settings: ConnectionSettings,
-    appFolder: string,
-    options: { onQuery?: (sql: string, milliseconds: number) => void } = {},
-  ) {
+  static async connect(settings: ConnectionSettings, appFolder: string, options: OpenOptions = {}) {
     const { openDatabase, checkConnection } = await import('./connect.js')
     const db = await openDatabase(settings, appFolder, options)
     try {
@@ -105,7 +106,7 @@ export class DatabaseManager {
    */
   kysely(): Kysely<DatabaseTables> {
     const root = this.root()
-    return (currentScope(root)?.db ?? root) as Kysely<DatabaseTables>
+    return (currentScope(root)?.db ?? this.testTransaction ?? root) as Kysely<DatabaseTables>
   }
 
   /**
@@ -127,7 +128,15 @@ export class DatabaseManager {
   ): Promise<Result> {
     const root = this.root()
     const scope = currentScope(root)
-    if (scope?.inTransaction) return this.savepoint(scope.db, scope, work)
+    if (scope?.inTransaction) return this.savepoint(scope.db, work)
+    // In a test, the test's transaction is open: this one becomes a savepoint in it.
+    const testTransaction = this.testTransaction
+    if (testTransaction !== undefined) {
+      return runInScope(
+        { owner: root, db: testTransaction, inTransaction: true, tablesMayChange: false },
+        () => this.savepoint(testTransaction, work),
+      )
+    }
 
     const attempts = options.attempts ?? 1
     if (!Number.isInteger(attempts) || attempts < 1) {
@@ -183,7 +192,7 @@ export class DatabaseManager {
     // Inside a scope the query must use the scope's connection: SQLite has only one.
     if (scope?.tablesMayChange) return readColumns(scope.db, this.family())
     if (this.columns === undefined || options.reload === true) {
-      const reading = readColumns(scope?.db ?? root, this.family())
+      const reading = readColumns(scope?.db ?? this.testTransaction ?? root, this.family())
       this.columns = reading
       reading.catch(() => {
         if (this.columns === reading) this.columns = undefined
@@ -192,12 +201,35 @@ export class DatabaseManager {
     return this.columns
   }
 
+  /**
+   * `marg/testing`: opens the test's transaction. Until `rollBackTestTransaction()`, every query
+   * goes to it (from the test and from requests alike), and `DB.transaction()` makes savepoints.
+   * @internal
+   */
+  async beginTestTransaction(): Promise<void> {
+    if (this.testTransaction !== undefined) throw new Error('A test transaction is already open.')
+    this.testTransaction = await this.root().startTransaction().execute()
+  }
+
+  /** `marg/testing`: undoes everything the test wrote. @internal */
+  async rollBackTestTransaction(): Promise<void> {
+    const transaction = this.testTransaction
+    if (transaction === undefined) return
+    this.testTransaction = undefined
+    this.columns = undefined
+    await transaction.rollback().execute()
+  }
+
   /** Closes the connection. Marg does this when the app stops. */
   close(): Promise<void> {
     if (this.closing === undefined) {
       const db = this.db
-      this.db = undefined
-      this.closing = db === undefined ? Promise.resolve() : db.destroy()
+      this.closing = this.rollBackTestTransaction()
+        .catch(() => {})
+        .then(() => {
+          this.db = undefined
+          return db?.destroy()
+        })
     }
     return this.closing
   }
@@ -219,14 +251,11 @@ export class DatabaseManager {
     return this.db
   }
 
-  private async savepoint<Result>(
-    db: AnyKysely,
-    scope: { savepoints: number },
-    work: () => Promise<Result>,
-  ): Promise<Result> {
+  private async savepoint<Result>(db: AnyKysely, work: () => Promise<Result>): Promise<Result> {
     const { sql } = await import('kysely')
-    scope.savepoints += 1
-    const name = sql.id(`marg_savepoint_${scope.savepoints}`)
+    // A name of its own (MySQL replaces a savepoint of the same name).
+    this.savepoints += 1
+    const name = sql.id(`marg_savepoint_${this.savepoints}`)
     await sql`savepoint ${name}`.execute(db)
     let result: Result
     try {

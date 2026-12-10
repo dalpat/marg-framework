@@ -1,3 +1,4 @@
+import { currentTime } from '../core/clock.js'
 import type { ColumnCast } from '../db/columns.js'
 import { DB } from '../db/manager.js'
 import type { AnyKysely } from '../db/schema.js'
@@ -156,9 +157,9 @@ export function attributesToRow(
   return row
 }
 
-/** Now, to the second (timestamp columns keep whole seconds, like Laravel). @internal */
+/** Now (the app's clock), to the second (timestamp columns keep whole seconds, like Laravel). @internal */
 export function freshTimestamp() {
-  return new Date(Math.floor(Date.now() / 1000) * 1000)
+  return new Date(Math.floor(currentTime() / 1000) * 1000)
 }
 
 function readDate(value: unknown): unknown {

@@ -240,7 +240,9 @@ describe('marg new --frontend', () => {
         dev: 'marg dev',
         build: 'marg build',
         start: 'marg start',
-        check: 'biome check . && tsc --noEmit && tsc --noEmit --project resources/js',
+        test: 'marg test',
+        check:
+          'biome check . && tsc --noEmit && tsc --noEmit --project tests && tsc --noEmit --project resources/js',
         'check:fix': 'biome check --write .',
       })
       for (const name of frontendPackages) {
@@ -268,7 +270,7 @@ describe('marg new --frontend', () => {
       auth === 'api',
     )
     const { scripts, dependencies, devDependencies } = packageJsonOf(appFolder)
-    expect(scripts.check).toBe('biome check . && tsc --noEmit')
+    expect(scripts.check).toBe('biome check . && tsc --noEmit && tsc --noEmit --project tests')
     for (const name of frontendPackages) {
       expect(dependencies[name] ?? devDependencies[name], name).toBeUndefined()
     }
@@ -277,6 +279,11 @@ describe('marg new --frontend', () => {
     expect(agents).not.toContain('## Frontend')
     expect(agents).not.toContain('resources/')
     expect(agents).toContain('## Rules')
+    expect(agents).toContain('## Testing')
+    expect(existsSync(join(appFolder, 'tests/feature/auth.test.ts'))).toBe(auth === 'api')
+    expect(existsSync(join(appFolder, 'tests/feature/hello.test.ts'))).toBe(true)
+    expect(existsSync(join(appFolder, 'vitest.config.ts'))).toBe(true)
+    expect(devDependencies.vitest).toMatch(/^\d+\.\d+\.\d+$/)
   })
 
   test('the backend and the frontend each have their own tsconfig and files', () => {

@@ -16,8 +16,6 @@ export interface ConnectionScope {
   readonly inTransaction: boolean
   /** Tables may change while the scope runs (a migration): read the columns again each time. */
   readonly tablesMayChange: boolean
-  /** Counts savepoints, so each one gets its own name. */
-  savepoints: number
 }
 
 const scopes = new AsyncLocalStorage<ConnectionScope>()
@@ -29,9 +27,6 @@ export function currentScope(owner: AnyKysely | undefined): ConnectionScope | un
 }
 
 /** Runs `work` with every query of `owner`'s models and `DB` going to `scope.db`. @internal */
-export function runInScope<Result>(
-  scope: Omit<ConnectionScope, 'savepoints'>,
-  work: () => Result,
-): Result {
-  return scopes.run({ ...scope, savepoints: 0 }, work)
+export function runInScope<Result>(scope: ConnectionScope, work: () => Result): Result {
+  return scopes.run(scope, work)
 }

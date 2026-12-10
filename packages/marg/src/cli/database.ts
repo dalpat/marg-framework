@@ -6,7 +6,6 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join, relative } from 'node:path'
 import { createInterface } from 'node:readline/promises'
-import { pathToFileURL } from 'node:url'
 import type { CacheStoreName } from '../cache/repository.js'
 import type { DatabaseManager } from '../db/manager.js'
 import type { AnyKysely } from '../db/schema.js'
@@ -504,46 +503,12 @@ async function withDatabase(
 /** Runs a seeder (by default `DatabaseSeeder`) in one transaction, printing each seeder. */
 async function seed(app: CommandApp, log: (line: string) => void, name: string | undefined) {
   const { DB } = await import('../db/manager.js')
-  const { isSeeder, runSeeder } = await import('../orm/seeder.js')
-  const folder = join(app.code.directory, 'database', 'seeders')
-  const seederName = name ?? 'DatabaseSeeder'
-  const files = existsSync(folder)
-    ? readdirSync(folder).filter(
-        (file) => file.endsWith(app.code.extension) && !file.endsWith(`.d${app.code.extension}`),
-      )
-    : []
-  const file = files.find((candidate) => candidate === `${seederName}${app.code.extension}`)
-  if (file === undefined) {
-    const known = files.map((candidate) => candidate.slice(0, -app.code.extension.length))
-    throw new Error(
-      `There is no seeder database/seeders/${seederName}${app.code.extension}.` +
-        (known.length > 0 ? ` The seeders are: ${known.join(', ')}.` : '') +
-        ` Create one with \`marg make:seeder ${seederName}\`.`,
-    )
-  }
-
-  // Load every seeder file, so a seeder that calls another one can print its name.
-  const names = new Map<unknown, string>()
-  let wanted: unknown
-  for (const candidate of files) {
-    const exports: { default?: unknown } = await import(pathToFileURL(join(folder, candidate)).href)
-    const seederOfFile = exports.default
-    const fileName = candidate.slice(0, -app.code.extension.length)
-    if (!isSeeder(seederOfFile)) {
-      if (candidate === file) {
-        throw new Error(
-          `database/seeders/${candidate} must end with \`export default seeder(async () => { … })\` (from 'marg/orm').`,
-        )
-      }
-      continue
-    }
-    names.set(seederOfFile, fileName)
-    if (candidate === file) wanted = seederOfFile
-  }
+  const { findSeeder, runSeeder } = await import('../orm/seeder.js')
+  const { seeder: wanted, names } = await findSeeder(app.code, name)
 
   log('\n  Seeding the database.\n')
   await DB.transaction(() =>
-    runSeeder(wanted as Parameters<typeof runSeeder>[0], {
+    runSeeder(wanted, {
       nameOf: (seeder) => names.get(seeder) ?? 'Seeder',
       running: (seederName) => log(line(seederName, 'RUNNING')),
       done: (seederName, time) => log(line(seederName, `${milliseconds(time)} DONE`)),

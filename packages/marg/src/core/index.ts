@@ -3,6 +3,7 @@ import 'reflect-metadata'
 
 export type { AppOptions, MargApp, NestModuleImport } from './app.js'
 export { createApp } from './app.js'
+export { now } from './clock.js'
 export type {
   ConfigFile,
   ConfigFiles,

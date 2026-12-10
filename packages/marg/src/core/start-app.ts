@@ -19,6 +19,7 @@ import { readSessionSettings, Sessions } from '../auth/session.js'
 import { RateLimiterManager } from '../cache/rate-limiter.js'
 import { CacheManager, type CacheStoreName } from '../cache/repository.js'
 import { DatabaseManager } from '../db/manager.js'
+import type { ConnectionSettings } from '../db/settings.js'
 import type { ControllerClass } from '../http/route.js'
 import { LogManager } from '../log/logger.js'
 import { NestLogger } from '../log/nest-logger.js'
@@ -27,6 +28,7 @@ import { tableForClass } from '../orm/naming.js'
 import { isMargApp, type MargApp } from './app.js'
 import { appCodeToken } from './app-code.js'
 import { findAppFolder, loadEnvFile } from './app-folder.js'
+import { Clock, clockToken } from './clock.js'
 import { ConfigError, type LoadedConfig, loadConfig, loadedConfigToken } from './config.js'
 import {
   type AppCode,
@@ -36,7 +38,7 @@ import {
   loadRoutes,
 } from './discovery.js'
 import { ExceptionHeadersInterceptor } from './exception-headers.js'
-import { startFacadeRoot, stopFacadeRoot } from './facade.js'
+import { type FacadeRoot, startFacadeRoot, stopFacadeRoot } from './facade.js'
 import { applyFormRequests } from './form-requests.js'
 import { type FrontendMode, serveFrontend } from './frontend.js'
 import { type PreparedInjection, prepareInjection } from './injection.js'
@@ -67,6 +69,18 @@ export interface RunningApp {
   close(): Promise<void>
 }
 
+/** What `marg/testing` changes when it starts an app for a test. @internal */
+export interface TestingStart {
+  /** Do not load `.env`: the test loaded `.env.testing` instead. */
+  readonly skipEnvFile: boolean
+  /** Write no log lines (the test still sees them through `LogManager.listen()`). */
+  readonly quietLogs: boolean
+  /** The database the test uses instead of the app's own (a copy, or SQLite in memory). */
+  database(
+    settings: ConnectionSettings,
+  ): Promise<{ readonly settings: ConnectionSettings; readonly sqliteImage?: Buffer }>
+}
+
 /**
  * Starts the app whose `bootstrap/app` file is given. `marg serve` calls this; tests can too.
  *
@@ -77,10 +91,19 @@ export async function startApp(
   bootstrapFile: string,
   options: StartOptions = {},
 ): Promise<RunningApp> {
+  return (await startAppWith(bootstrapFile, options, undefined)).app
+}
+
+/** `startApp`, plus what `marg/testing` needs: its changes, and the app's facades. @internal */
+export async function startAppWith(
+  bootstrapFile: string,
+  options: StartOptions,
+  testing: TestingStart | undefined,
+): Promise<{ app: RunningApp; facades: FacadeRoot }> {
   const file = resolve(bootstrapFile)
   const code: AppCode = { directory: dirname(dirname(file)), extension: extname(file) }
   const appFolder = findAppFolder(code.directory)
-  loadEnvFile(appFolder)
+  if (testing?.skipEnvFile !== true) loadEnvFile(appFolder)
 
   // Config comes first, so `Config` works everywhere in the app, even at the top of a file.
   const config = await loadConfig(code)
@@ -88,11 +111,10 @@ export async function startApp(
   const facades = startFacadeRoot()
   facades.bind(loadedConfigToken, config)
   facades.bind(appCodeToken, code)
+  facades.bind(clockToken, new Clock())
   // The logger is next, so everything after it (Nest's start-up lines too) is logged its way.
-  const logger = new LogManager(
-    options.logs === false ? { ...config.log, channels: [] } : config.log,
-    appFolder,
-  )
+  const quiet = options.logs === false || testing?.quietLogs === true
+  const logger = new LogManager(quiet ? { ...config.log, channels: [] } : config.log, appFolder)
   facades.bind(LogManager, logger)
   let database: DatabaseManager | undefined
   let cache: CacheManager | undefined
@@ -100,7 +122,7 @@ export async function startApp(
   try {
     // Then the database: a wrong `.env` (or a server that is not running) stops start-up now,
     // with a clear message, instead of failing on the first request.
-    database = await connectDatabase(config, appFolder, logger)
+    database = await connectDatabase(config, appFolder, logger, testing)
     facades.bind(DatabaseManager, database)
     // The cache: a Redis store connects now, so a wrong `.env` stops start-up too.
     cache = new CacheManager(config.cache, database, appFolder)
@@ -206,7 +228,7 @@ export async function startApp(
     await (options.host === undefined ? nest.listen(port) : nest.listen(port, options.host))
 
     const address = nest.getHttpServer().address() as AddressInfo
-    return {
+    const running: RunningApp = {
       url: `http://localhost:${address.port}`,
       nest,
       close: async () => {
@@ -220,6 +242,7 @@ export async function startApp(
         }
       },
     }
+    return { app: running, facades }
   } catch (error) {
     await cache?.close()
     await database?.close()
@@ -233,17 +256,25 @@ export async function startApp(
  * Connects to the database of `config/database.ts`, if the app has one. Without it, `DB` gives a
  * clear error when it is used.
  */
-async function connectDatabase(config: LoadedConfig, appFolder: string, logger: LogManager) {
+async function connectDatabase(
+  config: LoadedConfig,
+  appFolder: string,
+  logger: LogManager,
+  testing: TestingStart | undefined,
+) {
   const database = (config as { database?: unknown }).database
   if (database === undefined) return new DatabaseManager(undefined)
   const { readConnectionSettings } = await import('../db/settings.js')
+  const settings = readConnectionSettings(database, appFolder)
+  const test = testing === undefined ? undefined : await testing.database(settings)
   // Each query is a `debug` line (SQL with `?` for values, never the values: they may be secret).
   const onQuery = logger.isEnabled('debug')
     ? (query: string, milliseconds: number) =>
         logger.write('debug', query, { ms: Math.round(milliseconds * 100) / 100 }, 'DB')
     : undefined
-  return DatabaseManager.connect(readConnectionSettings(database, appFolder), appFolder, {
+  return DatabaseManager.connect(test?.settings ?? settings, appFolder, {
     ...(onQuery === undefined ? {} : { onQuery }),
+    ...(test?.sqliteImage === undefined ? {} : { sqliteImage: test.sqliteImage }),
   })
 }
 

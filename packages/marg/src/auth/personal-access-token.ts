@@ -4,6 +4,7 @@
  * as `Authorization: Bearer <token>`.
  */
 import { createHash } from 'node:crypto'
+import { currentTime, now } from '../core/clock.js'
 import { Model, type ModelConstructor } from '../orm/model.js'
 import { tableName } from '../orm/table-info.js'
 import type { NewAttributes, TableName } from '../orm/types.js'
@@ -118,7 +119,7 @@ export async function findAccessToken(
   const [, id, secret] = match as unknown as [string, string, string]
   const token = await tokens.find(Number(id))
   if (token === null || !sameSecret(token.token, sha256(secret))) return null
-  if (token.expiresAt !== null && new Date(token.expiresAt).getTime() <= Date.now()) return null
+  if (token.expiresAt !== null && new Date(token.expiresAt).getTime() <= currentTime()) return null
   if (token.tokenableType !== userTable) return null
   return token
 }
@@ -126,8 +127,8 @@ export async function findAccessToken(
 /** Notes when a token was last used (at most once a minute, to save writes). @internal */
 export async function markTokenUsed(token: TokenRow) {
   const last = token.lastUsedAt === null ? 0 : new Date(token.lastUsedAt).getTime()
-  if (Date.now() - last < 60_000) return
-  token.lastUsedAt = new Date()
+  if (currentTime() - last < 60_000) return
+  token.lastUsedAt = now()
   await token.save()
 }
 
@@ -136,7 +137,7 @@ export async function markTokenUsed(token: TokenRow) {
  * @internal
  */
 export async function pruneExpiredTokens(hours: number): Promise<number> {
-  const before = new Date(Date.now() - hours * 60 * 60 * 1000)
+  const before = new Date(currentTime() - hours * 60 * 60 * 1000)
   const query = (
     PersonalAccessToken as unknown as {
       query(): {

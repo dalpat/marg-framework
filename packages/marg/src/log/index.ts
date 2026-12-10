@@ -3,7 +3,7 @@ import { createFacade } from '../core/facade.js'
 import { LogManager } from './logger.js'
 import { type LogLevel, logLevels } from './settings.js'
 
-export type { LogContext } from './logger.js'
+export type { LogContext, LoggedLine } from './logger.js'
 export { LogManager } from './logger.js'
 export type { LogChannel, LogLevel, LogSettings } from './settings.js'
 export { logLevels } from './settings.js'

@@ -1,3 +1,5 @@
+import { currentTime } from '../core/clock.js'
+
 /**
  * What a cache store does. Values are already JSON text here; lifetimes are seconds (`undefined`:
  * forever). The `Cache` facade (a `Repository`) turns values and lifetimes into these.
@@ -40,9 +42,9 @@ export interface CacheStore {
   close(): Promise<void>
 }
 
-/** Unix time in seconds (with a fraction). */
+/** Unix time in seconds (with a fraction), from the app's clock (tests can move it). */
 export function now() {
-  return Date.now() / 1000
+  return currentTime() / 1000
 }
 
 /** A stored text as a whole number, for `increment`; a clear error when it is not one. */

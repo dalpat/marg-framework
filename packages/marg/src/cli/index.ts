@@ -23,6 +23,7 @@ Usage:
   marg build                               build for production: dist/ (and public/build/)
   marg start                               run the built app (production)
   marg key:generate [--show] [--force]     set a new APP_KEY in .env (it signs cookies)
+  marg test [<filter>] [--watch] [...]     run the tests in tests/ (Vitest; other options go to it)
 
 Database:
   marg make:migration <name> [--create=<table>] [--table=<table>]
@@ -100,6 +101,10 @@ export async function main(args: readonly string[]): Promise<number> {
           frontend: frontend as NewAppFrontend,
         })
         return 0
+      }
+      case 'test': {
+        const { runTests } = await import('./test.js')
+        return runTests(process.cwd(), rest)
       }
       case 'key:generate': {
         const unknown = unknownFlags('--show', '--force')

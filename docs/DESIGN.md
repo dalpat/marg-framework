@@ -631,23 +631,31 @@ marg test                    run the tests
 
 ## 16. Testing
 
-- **Vitest** is the test runner.
-- Each test gets a fresh app and database.
-- Helpers for HTTP calls, acting as a user, database checks and facade fakes.
+Decided 2026-12-10, after checking Laravel PHP, Rust and Go.
 
 ```ts
-test('a verified user can create a post', async () => {
-  const user = await User.factory().verified().create()
+// tests/feature/posts.test.ts
+import { test } from 'marg/testing'
 
-  const response = await http.actingAs(user).post('/api/posts', {
-    title: 'Hello world',
-    body: '...',
-  })
+test('a user can create a post', async ({ app }) => {
+  const user = await User.factory().create()
 
-  response.assertCreated()
-  await assertDatabaseHas('posts', { title: 'Hello world' })
+  const response = await app.actingAs(user).postJson('/api/posts', { title: 'Hi', body: '…' })
+
+  response.assertCreated().assertJsonPath('title', 'Hi')
+  await app.assertDatabaseHas('posts', { title: 'Hi' })
 })
 ```
+
+- **`test('…', async ({ app }) => …)`** from `marg/testing` (Vitest underneath): each test gets its own app, like Laravel Rust and Go. Nothing to set up.
+- **Where tests live:** `tests/feature/` and `tests/unit/` (like Laravel PHP and Go). **`marg test`** runs them (like `php artisan test`).
+- **Requests:** `get`, `post`, `put`, `patch`, `delete`, `getJson`, `postJson`, … with `withHeader`, `withToken`, `withCookie`.
+- **Chainable checks:** `assertOk`, `assertCreated`, `assertNoContent`, `assertNotFound`, `assertUnauthorized`, `assertForbidden`, `assertInvalid(['title'])`, `assertJsonPath`, `assertJson`, `assertHeader`, `assertCookie`, …
+- **Auth:** `actingAs(user)`, `assertAuthenticated()`, `assertGuest()`.
+- **Database:** each test runs in a transaction that is undone afterwards. SQLite in memory by default; PostgreSQL/MySQL get one database copy per test worker, so tests run in parallel. Factories and `seed()` work inside tests. `assertDatabaseHas / Missing / Count`, `assertModelExists / Missing`.
+- **CSRF:** the test client acts like a same-site browser, so CSRF passes on its own; nothing is switched off.
+- **Time travel:** `travel('25 hours')`, `travelTo(date)`, `freezeTime()`.
+- **Fakes:** memory cache and sessions by default; `Log.fake()` with `assertLogged()`.
 
 ---
 
@@ -743,6 +751,7 @@ docs/                   framework docs (shipped inside the package too)
 - Name: **Marg** (Hindi for "the path, the way"). CLI `marg`.
 - Packaging: **one npm package, `marg`**, like Laravel ships one package in PHP, Rust and Go. Parts are imported as `marg/<part>` (section 17).
 - Query builder: **Kysely** (see [research/KYSELY.md](research/KYSELY.md)).
+- Testing (2026-12-10): **`test('…', async ({ app }) => …)`** from `marg/testing`; `tests/feature`, `tests/unit`, `marg test`; transaction per test, SQLite in memory, PG/MySQL copy per worker; same-site test client (CSRF passes); time travel; `Log.fake()` (section 16).
 - Frontend (2026-12-10): **`--frontend=react` (default) or `none`**; **Inertia optional, never enforced**; code in `resources/js`; React + TS + Vite + Tailwind; **`marg dev`** = backend + Vite on one URL; **`marg build`** → `public/build`, served by the backend with SPA fallback; starter `api()` helper; `npm run check` (section 12).
 - Cache and Log (2026-12-10): stores **database** (default), **memory**, **redis**; lifetimes as typed strings (`'10 minutes'`) or seconds, `forever` allowed; atomic locks; no tags; `Log` configured by `.env` only (`LOG_LEVEL`, `LOG_FORMAT`, `LOG_CHANNEL`), request id on every line, 5xx logged, same output as Nest's `Logger` (section 7).
 - Auth (2026-12-10): **core always there** (`Auth` facade, database sessions, bcrypt, CSRF, Sanctum-style tokens, `auth` middleware with 401 JSON); **`marg new --auth=api` by default** (ready endpoints as app code), `--auth=none` for core only; verification, reset and social login after mail (section 13).

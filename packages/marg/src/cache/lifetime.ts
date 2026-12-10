@@ -1,3 +1,5 @@
+import { currentTime } from '../core/clock.js'
+
 /**
  * How long a cache item (or a lock) lives: `'10 minutes'`, `'1 hour'`, `'30 seconds'`, `'2 days'`,
  * a number of seconds, or a `Date` to live until. A typo (`'10 minuts'`) is a TypeScript error.
@@ -35,7 +37,7 @@ const unitSeconds: Readonly<Record<TimeUnit, number>> = {
  * `put` with it removes the item.
  */
 export function lifetimeSeconds(lifetime: Lifetime): number {
-  if (lifetime instanceof Date) return (lifetime.getTime() - Date.now()) / 1000
+  if (lifetime instanceof Date) return (lifetime.getTime() - currentTime()) / 1000
   if (typeof lifetime === 'number') {
     if (Number.isFinite(lifetime)) return lifetime
   } else {
