@@ -5,6 +5,8 @@ dist/
 
 # Daily log files (LOG_CHANNEL=daily)
 storage/logs/
+# Short-lived builds for `marg route:list` and your own commands
+storage/framework/
 .DS_Store
 
 # SQLite databases (database/database.sqlite)

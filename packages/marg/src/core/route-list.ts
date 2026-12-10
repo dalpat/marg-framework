@@ -1,0 +1,126 @@
+import { join } from 'node:path'
+import { RequestMethod } from '@nestjs/common'
+import { GUARDS_METADATA, METHOD_METADATA, PATH_METADATA } from '@nestjs/common/constants.js'
+import { RequireAuthentication, RequireGuest } from '../auth/request-auth.js'
+import type { ControllerClass } from '../http/route.js'
+import { joinPaths } from '../http/route.js'
+import { appCodeToken } from './app-code.js'
+import { findAppFolder, loadEnvFile } from './app-folder.js'
+import { Clock, clockToken } from './clock.js'
+import { loadConfig, loadedConfigToken } from './config.js'
+import { type AppCode, findControllers, loadRoutes } from './discovery.js'
+import { startFacadeRoot, stopFacadeRoot } from './facade.js'
+import { readNestModules } from './nest-modules.js'
+import { applyRoutesToControllers, makeNestController } from './nest-routes.js'
+import { loadBootstrapFile } from './start-app.js'
+
+/** One route, as `marg route:list` shows it. */
+export interface RouteListEntry {
+  /** `GET`, `POST`, … */
+  readonly method: string
+  /** `/api/posts/:post` */
+  readonly path: string
+  /** `PostController.show` */
+  readonly action: string
+  /** Route middleware (`auth`, `guest`) and the names of other Nest guards. */
+  readonly middleware: readonly string[]
+}
+
+const methodOrder = ['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS']
+
+/**
+ * Every route of the app, the way Nest will register them: Marg applies the route files to the
+ * controllers (as at start-up), then reads Nest's own route data from every controller (route
+ * files, `@Get()`-style controllers in `src/http/controllers`, and controllers of the Nest modules
+ * in `createApp({ imports })`). No database and no server are needed.
+ */
+export async function listRoutes(code: AppCode): Promise<RouteListEntry[]> {
+  const appFolder = findAppFolder(code.directory)
+  loadEnvFile(appFolder)
+  const config = await loadConfig(code)
+  const facades = startFacadeRoot()
+  facades.bind(loadedConfigToken, config)
+  facades.bind(appCodeToken, code)
+  facades.bind(clockToken, new Clock())
+  try {
+    const app = await loadBootstrapFile(join(code.directory, 'bootstrap', `app${code.extension}`))
+    const routes = await loadRoutes(code)
+    applyRoutesToControllers(routes)
+    const modules = await readNestModules(app.options.imports ?? [])
+    const controllers = new Set<ControllerClass>([
+      ...routes.map((route) => route.controller),
+      ...(await findControllers(code)),
+      ...(modules.controllers as ReadonlySet<ControllerClass>),
+    ])
+    const entries: RouteListEntry[] = []
+    for (const controller of controllers) {
+      makeNestController(controller)
+      entries.push(...controllerRoutes(controller))
+    }
+    return entries.sort(
+      (a, b) =>
+        a.path.localeCompare(b.path) ||
+        methodOrder.indexOf(a.method) - methodOrder.indexOf(b.method),
+    )
+  } finally {
+    stopFacadeRoot(facades)
+  }
+}
+
+/** The routes Nest reads from one controller: its path(s) × each method's path(s). */
+function controllerRoutes(controller: ControllerClass): RouteListEntry[] {
+  const prefixes = paths(Reflect.getMetadata(PATH_METADATA, controller))
+  const classGuards = guardNames(Reflect.getMetadata(GUARDS_METADATA, controller))
+  const entries: RouteListEntry[] = []
+  for (const name of methodNames(controller)) {
+    const handler = (controller.prototype as Record<string, unknown>)[name] as object
+    const method: unknown = Reflect.getMetadata(METHOD_METADATA, handler)
+    if (typeof method !== 'number') continue
+    const middleware = [
+      ...new Set([...classGuards, ...guardNames(Reflect.getMetadata(GUARDS_METADATA, handler))]),
+    ]
+    for (const prefix of prefixes) {
+      for (const path of paths(Reflect.getMetadata(PATH_METADATA, handler))) {
+        entries.push({
+          method: RequestMethod[method] ?? String(method),
+          path: joinPaths(prefix, path),
+          action: `${controller.name}.${name}`,
+          middleware,
+        })
+      }
+    }
+  }
+  return entries
+}
+
+function paths(value: unknown): string[] {
+  if (Array.isArray(value)) return value.length === 0 ? ['/'] : value.map(String)
+  return [typeof value === 'string' ? value : '/']
+}
+
+/** Route middleware by its name (`auth`, `guest`); other guards by their class name. */
+function guardNames(guards: unknown): string[] {
+  if (!Array.isArray(guards)) return []
+  return guards.map((guard: unknown) => {
+    if (guard instanceof RequireAuthentication) return 'auth'
+    if (guard instanceof RequireGuest) return 'guest'
+    if (typeof guard === 'function') return guard.name
+    return (guard as object).constructor.name
+  })
+}
+
+/** The method names of a class and its parents (not `Object`'s). */
+function methodNames(controller: ControllerClass) {
+  const names = new Set<string>()
+  for (
+    let prototype: object | null = controller.prototype;
+    prototype !== null && prototype !== Object.prototype;
+    prototype = Object.getPrototypeOf(prototype)
+  ) {
+    for (const name of Object.getOwnPropertyNames(prototype)) {
+      const descriptor = Object.getOwnPropertyDescriptor(prototype, name)
+      if (name !== 'constructor' && typeof descriptor?.value === 'function') names.add(name)
+    }
+  }
+  return [...names]
+}

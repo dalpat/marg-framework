@@ -3,7 +3,13 @@ import { existsSync } from 'node:fs'
 import type { AddressInfo } from 'node:net'
 import { dirname, extname, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { type INestApplication, Module, type Provider, type Type } from '@nestjs/common'
+import {
+  type INestApplication,
+  type INestApplicationContext,
+  Module,
+  type Provider,
+  type Type,
+} from '@nestjs/common'
 import { ConfigModule } from '@nestjs/config'
 import { APP_GUARD, APP_INTERCEPTOR, NestFactory } from '@nestjs/core'
 import { ExpressAdapter } from '@nestjs/platform-express'
@@ -100,10 +106,71 @@ export async function startAppWith(
   options: StartOptions,
   testing: TestingStart | undefined,
 ): Promise<{ app: RunningApp; facades: FacadeRoot }> {
+  const booted = await bootApp(bootstrapFile, { kind: 'http', options }, testing)
+  const { nest, facades, appFolder, config, stop } = booted
+  try {
+    const app = nest as INestApplication
+    // Marg's parts can see the request being handled (`paginate()` reads `?page=`).
+    app.use(trackRequests)
+    // Files in public/ (the built frontend too), and the page for client-side routes. A missing
+    // build is only worth a warning outside local development (`marg serve` is backend work).
+    serveFrontend(app, appFolder, options.frontend ?? 'build', (message) => {
+      if (config.app.env !== 'local') booted.logger.write('warning', message, undefined, 'Marg')
+    })
+    // `config` is what `Config` gives: `config.app.port` is `Config.app.port`.
+    const port = options.port ?? config.app.port
+    await (options.host === undefined ? app.listen(port) : app.listen(port, options.host))
+
+    const address = app.getHttpServer().address() as AddressInfo
+    const running: RunningApp = {
+      url: `http://localhost:${address.port}`,
+      nest: app,
+      close: stop,
+    }
+    return { app: running, facades }
+  } catch (error) {
+    await stop()
+    throw error
+  }
+}
+
+/** The app, started for a command (`marg posts:prune`): everything but HTTP. @internal */
+export interface ConsoleApp {
+  /** Nest's container: `nest.get(PostService)`. */
+  readonly nest: INestApplicationContext
+  readonly facades: FacadeRoot
+  close(): Promise<void>
+}
+
+/**
+ * Starts the app for a command, without HTTP: config, `Log`, the database, the cache, policies
+ * and Nest's container (so constructor injection works). `inject`: app classes the command asks
+ * for; they (and what they need) become providers. Routes and controllers are not loaded.
+ * @internal
+ */
+export async function startConsoleApp(
+  bootstrapFile: string,
+  inject: readonly Type[] = [],
+): Promise<ConsoleApp> {
+  const { nest, facades, stop } = await bootApp(
+    bootstrapFile,
+    { kind: 'console', inject },
+    undefined,
+  )
+  return { nest, facades, close: stop }
+}
+
+type BootMode =
+  | { readonly kind: 'http'; readonly options: StartOptions }
+  | { readonly kind: 'console'; readonly inject: readonly Type[] }
+
+/** Everything `startApp` and `startConsoleApp` share: the app, up to Nest's container. */
+async function bootApp(bootstrapFile: string, mode: BootMode, testing: TestingStart | undefined) {
   const file = resolve(bootstrapFile)
   const code: AppCode = { directory: dirname(dirname(file)), extension: extname(file) }
   const appFolder = findAppFolder(code.directory)
   if (testing?.skipEnvFile !== true) loadEnvFile(appFolder)
+  const http = mode.kind === 'http' ? mode.options : undefined
 
   // Config comes first, so `Config` works everywhere in the app, even at the top of a file.
   const config = await loadConfig(code)
@@ -113,11 +180,23 @@ export async function startAppWith(
   facades.bind(appCodeToken, code)
   facades.bind(clockToken, new Clock())
   // The logger is next, so everything after it (Nest's start-up lines too) is logged its way.
-  const quiet = options.logs === false || testing?.quietLogs === true
-  const logger = new LogManager(quiet ? { ...config.log, channels: [] } : config.log, appFolder)
+  const quiet = http?.logs === false || testing?.quietLogs === true
+  // A command's output is its own: without LOG_LEVEL, it logs from `info` up (no SQL lines).
+  const level = http === undefined && !process.env.LOG_LEVEL ? 'info' : config.log.level
+  const logger = new LogManager(
+    { ...config.log, level, ...(quiet ? { channels: [] } : {}) },
+    appFolder,
+  )
   facades.bind(LogManager, logger)
   let database: DatabaseManager | undefined
   let cache: CacheManager | undefined
+
+  const stopParts = async () => {
+    await cache?.close()
+    await database?.close()
+    await logger.close()
+    stopFacadeRoot(facades)
+  }
 
   try {
     // Then the database: a wrong `.env` (or a server that is not running) stops start-up now,
@@ -130,14 +209,16 @@ export async function startAppWith(
     await cache.connect([config.cache.default, config.cache.limiter])
 
     const app = await loadBootstrapFile(file)
-    const routes = await loadRoutes(code)
-    applyRoutesToControllers(routes)
-
-    const controllers = unique([
-      ...routes.map((route) => route.controller),
-      ...(await findControllers(code)),
-    ])
-    for (const controller of controllers) makeNestController(controller)
+    const controllers: ControllerClass[] = []
+    if (http !== undefined) {
+      const routes = await loadRoutes(code)
+      applyRoutesToControllers(routes)
+      controllers.push(
+        ...unique([...routes.map((route) => route.controller), ...(await findControllers(code))]),
+      )
+      for (const controller of controllers) makeNestController(controller)
+    }
+    const commandServices = mode.kind === 'console' ? mode.inject : []
 
     // What Marg reads from the source (or from the list `marg build` saved): constructor types,
     // request classes, and the policy each model names.
@@ -146,7 +227,7 @@ export async function startAppWith(
     // Policies: named in the models' extends lines (`Model<'posts', PostPolicy>`), and found in
     // src/policies. A policy no model names is never used, so Marg says so.
     const { policies, links, unlinked } = await findPolicies(code, list)
-    for (const { file, name } of unlinked) {
+    for (const { file, name } of http === undefined ? [] : unlinked) {
       const model = modelNameFor(name)
       logger.write(
         'warning',
@@ -158,12 +239,13 @@ export async function startAppWith(
     }
 
     // Plain classes need no @Injectable(): Marg tells Nest their constructor types, and registers
-    // the app classes the controllers and policies need (and the policies).
+    // the app classes the controllers and policies need (and the policies). A command's services
+    // are registered like policies.
     const injection = await prepareInjection(
       code,
       app.options.imports ?? [],
       controllers,
-      policies as readonly Type[],
+      [...(policies as readonly Type[]), ...commandServices],
       list,
     )
     // `store(request: StorePostRequest)`: the request class comes from the parameter's type.
@@ -187,69 +269,63 @@ export async function startAppWith(
     const rateLimiter = new RateLimiterManager(cache.store(config.cache.limiter as CacheStoreName))
     facades.bind(RateLimiterManager, rateLimiter)
 
-    const nest = await NestFactory.create(
-      generatedAppModule(
-        app,
-        controllers,
-        [
-          ...injection.providers,
-          databaseProvider(database),
-          // Constructor injection works for these too: `constructor(private cache: CacheManager)`.
-          { provide: CacheManager, useValue: cache },
-          { provide: RateLimiterManager, useValue: rateLimiter },
-          { provide: LogManager, useValue: logger },
-          // Sets `request.user` (and checks CSRF) before route guards, pipes and controllers run.
-          { provide: APP_GUARD, useValue: new AuthenticateRequests(authRuntime) },
-          // Headers of HTTP exceptions, like `Retry-After` of a 429.
-          { provide: APP_INTERCEPTOR, useValue: new ExceptionHeadersInterceptor() },
-          // 5xx HTTP exceptions are logged (Nest logs other errors itself, through Marg's logger).
-          { provide: APP_INTERCEPTOR, useValue: new LogServerErrorsInterceptor(logger) },
-        ],
-        config,
-      ),
-      new ExpressAdapter(),
-      {
-        abortOnError: false,
-        // Nest's own lines (and `new Logger('X')`) go through Marg's logger: one format.
-        logger: options.logs === false ? false : new NestLogger(logger),
-      },
+    const module = generatedAppModule(
+      app,
+      controllers,
+      [
+        ...injection.providers,
+        databaseProvider(database),
+        // Constructor injection works for these too: `constructor(private cache: CacheManager)`.
+        { provide: CacheManager, useValue: cache },
+        { provide: RateLimiterManager, useValue: rateLimiter },
+        { provide: LogManager, useValue: logger },
+        ...(http === undefined
+          ? []
+          : [
+              // Sets `request.user` (and checks CSRF) before route guards, pipes and controllers run.
+              { provide: APP_GUARD, useValue: new AuthenticateRequests(authRuntime) },
+              // Headers of HTTP exceptions, like `Retry-After` of a 429.
+              { provide: APP_INTERCEPTOR, useValue: new ExceptionHeadersInterceptor() },
+              // 5xx HTTP exceptions are logged (Nest logs other errors itself, through Marg's logger).
+              { provide: APP_INTERCEPTOR, useValue: new LogServerErrorsInterceptor(logger) },
+            ]),
+      ],
+      config,
     )
+    const nest =
+      http === undefined
+        ? await NestFactory.createApplicationContext(module, {
+            abortOnError: false,
+            // A command's output is its own: only Nest's warnings and errors are logged.
+            logger: new QuietNestLogger(logger),
+          })
+        : await NestFactory.create(module, new ExpressAdapter(), {
+            abortOnError: false,
+            // Nest's own lines (and `new Logger('X')`) go through Marg's logger: one format.
+            logger: http.logs === false ? false : new NestLogger(logger),
+          })
     facades.useContainer(nest)
     authorizer.useContainer(nest)
-    // Marg's parts can see the request being handled (`paginate()` reads `?page=`).
-    nest.use(trackRequests)
-    // Files in public/ (the built frontend too), and the page for client-side routes. A missing
-    // build is only worth a warning outside local development (`marg serve` is backend work).
-    serveFrontend(nest, appFolder, options.frontend ?? 'build', (message) => {
-      if (config.app.env !== 'local') logger.write('warning', message, undefined, 'Marg')
-    })
-    // `config` is what `Config` gives: `config.app.port` is `Config.app.port`.
-    const port = options.port ?? config.app.port
-    await (options.host === undefined ? nest.listen(port) : nest.listen(port, options.host))
 
-    const address = nest.getHttpServer().address() as AddressInfo
-    const running: RunningApp = {
-      url: `http://localhost:${address.port}`,
-      nest,
-      close: async () => {
-        try {
-          await nest.close()
-        } finally {
-          await cache?.close()
-          await database?.close()
-          await logger.close()
-          stopFacadeRoot(facades)
-        }
-      },
+    const stop = async () => {
+      try {
+        await nest.close()
+      } finally {
+        await stopParts()
+      }
     }
-    return { app: running, facades }
+    return { nest, facades, appFolder, config, logger, stop }
   } catch (error) {
-    await cache?.close()
-    await database?.close()
-    await logger.close()
-    stopFacadeRoot(facades)
+    await stopParts()
     throw error
   }
+}
+
+/** Nest's logger for commands: Nest's start-up lines are left out, its warnings and errors kept. */
+class QuietNestLogger extends NestLogger {
+  override log() {}
+  override debug() {}
+  override verbose() {}
 }
 
 /**
@@ -324,7 +400,8 @@ function generatedAppModule(
   return GeneratedAppModule
 }
 
-async function loadBootstrapFile(file: string) {
+/** Imports `bootstrap/app` and checks it exports `createApp()`. @internal */
+export async function loadBootstrapFile(file: string) {
   if (!existsSync(file)) {
     throw new Error(`Marg cannot find ${file}. Is the app compiled?`)
   }

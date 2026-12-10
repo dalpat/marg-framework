@@ -1,17 +1,20 @@
 /**
- * The database commands: `make:migration`, `migrate`, `migrate:status`, `migrate:rollback`,
- * `migrate:fresh`, `db:types`, `db:seed`, `make:seeder` and `make:factory`. They work like
- * Laravel's `artisan` commands.
+ * The database commands: `migrate`, `migrate:status`, `migrate:rollback`, `migrate:fresh`,
+ * `db:types` and `db:seed` (`make:migration`, `make:seeder` and `make:factory` are in make.ts).
+ * They work like Laravel's `artisan` commands.
  */
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
-import { dirname, join, relative } from 'node:path'
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
 import { createInterface } from 'node:readline/promises'
 import type { CacheStoreName } from '../cache/repository.js'
 import type { DatabaseManager } from '../db/manager.js'
 import type { AnyKysely } from '../db/schema.js'
 import type { ConnectionSettings } from '../db/settings.js'
-import { tableForClass } from '../orm/naming.js'
 import { type CommandApp, loadCommandApp } from './app-source.js'
+
+// The make: commands for the database folder live with the other generators.
+export type { MakeFileOptions, MakeMigrationOptions } from './make.js'
+export { guessTable, makeFactory, makeMigration, makeSeeder } from './make.js'
 
 export interface DatabaseCommandOptions {
   /** The app folder (where the command runs). */
@@ -234,141 +237,6 @@ export async function checkTypesForBuild(appFolder: string, log: (line: string) 
   if (problem !== undefined) throw new Error(problem)
 }
 
-export interface MakeMigrationOptions {
-  readonly appFolder: string
-  /** Like `create_posts_table` (snake_case; `CreatePostsTable` works too). */
-  readonly name: string
-  /** `--create=posts`: a migration that creates this table. */
-  readonly create?: string
-  /** `--table=posts`: a migration that changes this table. */
-  readonly table?: string
-  /** The time in the file name. Default: now. */
-  readonly now?: Date
-  readonly log?: (line: string) => void
-}
-
-/**
- * `marg make:migration create_posts_table`: writes
- * `database/migrations/YYYY_MM_DD_HHMMSS_create_posts_table.ts`. Like Laravel, the table is
- * guessed from the name (`create_posts_table`, `add_votes_to_users_table`) unless `--create` or
- * `--table` gives it. Returns the file path.
- */
-export function makeMigration(options: MakeMigrationOptions): string {
-  const log = options.log ?? console.log
-  if (!existsSync(join(options.appFolder, 'bootstrap', 'app.ts'))) {
-    throw new Error('Run `marg make:migration` inside a Marg app (a folder with bootstrap/app.ts).')
-  }
-  const name = snakeCase(options.name)
-  if (!/^[a-z][a-z0-9_]*$/.test(name)) {
-    throw new Error(
-      `'${options.name}' cannot be a migration name. Use words in snake_case, like create_posts_table.`,
-    )
-  }
-  const folder = join(options.appFolder, 'database', 'migrations')
-  mkdirSync(folder, { recursive: true })
-  const existing = migrationNames(folder).find(
-    (file) => file.replace(/^\d{4}_\d{2}_\d{2}_\d{6}_/, '') === name,
-  )
-  if (existing !== undefined) {
-    throw new Error(`A migration named ${name} already exists: database/migrations/${existing}.ts`)
-  }
-
-  let create = options.create
-  let table = options.table
-  if (create === undefined && table === undefined) {
-    const guessed = guessTable(name)
-    create = guessed?.create ? guessed.table : undefined
-    table = guessed?.create === false ? guessed.table : undefined
-  }
-  const text =
-    create !== undefined ? createStub(create) : table !== undefined ? tableStub(table) : blankStub()
-
-  const file = join(folder, `${timestamp(options.now ?? new Date())}_${name}.ts`)
-  writeFileSync(file, text)
-  log(`Created the migration ${relative(options.appFolder, file)}`)
-  return file
-}
-
-export interface MakeFileOptions {
-  readonly appFolder: string
-  /** `PostSeeder`, or for a factory `PostFactory` (or `Post`). */
-  readonly name: string
-  readonly log?: (line: string) => void
-}
-
-/** `marg make:seeder PostSeeder`: writes `database/seeders/PostSeeder.ts`. Returns the file path. */
-export function makeSeeder(options: MakeFileOptions): string {
-  const name = className(options.name, 'make:seeder', 'PostSeeder')
-  return writeNewFile(options, join('database', 'seeders', `${name}.ts`), seederStub())
-}
-
-/**
- * `marg make:factory PostFactory`: writes `database/factories/PostFactory.ts` for the model
- * `src/models/Post.ts`. Returns the file path.
- */
-export function makeFactory(options: MakeFileOptions): string {
-  const name = className(options.name, 'make:factory', 'PostFactory')
-  const model = name.replace(/Factory$/, '')
-  if (model === '') throw new Error('Give the factory a model name, like PostFactory.')
-  const file = join('database', 'factories', `${model}Factory.ts`)
-  const text = factoryStub(model, tableForClass(model))
-  if (!existsSync(join(options.appFolder, 'src', 'models', `${model}.ts`))) {
-    ;(options.log ?? console.log)(
-      `Note: there is no model src/models/${model}.ts yet. The factory imports it from there.`,
-    )
-  }
-  return writeNewFile(options, file, text)
-}
-
-function className(name: string, command: string, example: string) {
-  const trimmed = name.trim()
-  if (!/^[A-Z][A-Za-z0-9]*$/.test(trimmed)) {
-    throw new Error(`'${name}' cannot be a ${command} name. Use a class name, like ${example}.`)
-  }
-  return trimmed
-}
-
-function writeNewFile(options: MakeFileOptions, file: string, text: string) {
-  const log = options.log ?? console.log
-  if (!existsSync(join(options.appFolder, 'bootstrap', 'app.ts'))) {
-    throw new Error('Run this command inside a Marg app (a folder with bootstrap/app.ts).')
-  }
-  const path = join(options.appFolder, file)
-  if (existsSync(path)) throw new Error(`${file} already exists.`)
-  mkdirSync(dirname(path), { recursive: true })
-  writeFileSync(path, text)
-  log(`Created ${file}`)
-  return path
-}
-
-function seederStub() {
-  return `import { seeder } from 'marg/orm'
-
-export default seeder(async () => {
-  //
-})
-`
-}
-
-function factoryStub(model: string, table: string) {
-  return `import { factory } from 'marg/orm'
-import { ${model} } from '../../src/models/${model}.js'
-
-const ${model}Factory = factory(${model}, (fake) => ({
-  //
-}))
-
-export default ${model}Factory
-
-// Lets \`${model}.factory()\` know this factory's states.
-declare module 'marg/orm' {
-  interface ModelFactories {
-    ${table}: typeof ${model}Factory
-  }
-}
-`
-}
-
 /**
  * `marg auth:prune-tokens [--hours=24]`: deletes API tokens that expired more than `hours` ago
  * (like Sanctum's `sanctum:prune-expired`).
@@ -584,88 +452,4 @@ function line(name: string, status: string) {
 
 function milliseconds(time: number) {
   return `${time < 10 ? time.toFixed(2) : Math.round(time)}ms`
-}
-
-// ----- make:migration -----
-
-function snakeCase(name: string) {
-  return name
-    .trim()
-    .replace(/([a-z0-9])([A-Z])/g, '$1_$2')
-    .replace(/[\s-]+/g, '_')
-    .toLowerCase()
-}
-
-function migrationNames(folder: string) {
-  return readdirSync(folder)
-    .filter((file) => file.endsWith('.ts'))
-    .map((file) => file.slice(0, -'.ts'.length))
-}
-
-/** Laravel's TableGuesser: `create_posts_table` creates `posts`; `add_x_to_posts_table` changes it. */
-export function guessTable(name: string): { table: string; create: boolean } | undefined {
-  for (const pattern of [/^create_(\w+)_table$/, /^create_(\w+)$/]) {
-    const match = pattern.exec(name)
-    if (match?.[1] !== undefined) return { table: match[1], create: true }
-  }
-  for (const pattern of [/_(?:to|from|in)_(\w+)_table$/, /_(?:to|from|in)_(\w+)$/]) {
-    const match = pattern.exec(name)
-    if (match?.[1] !== undefined) return { table: match[1], create: false }
-  }
-  return undefined
-}
-
-function timestamp(date: Date) {
-  const two = (value: number) => String(value).padStart(2, '0')
-  return (
-    `${date.getFullYear()}_${two(date.getMonth() + 1)}_${two(date.getDate())}_` +
-    `${two(date.getHours())}${two(date.getMinutes())}${two(date.getSeconds())}`
-  )
-}
-
-function createStub(table: string) {
-  return `import { migration } from 'marg/db'
-
-export default migration({
-  up: (schema) =>
-    schema.create('${table}', (table) => {
-      table.id()
-      table.timestamps()
-    }),
-
-  down: (schema) => schema.dropIfExists('${table}'),
-})
-`
-}
-
-function tableStub(table: string) {
-  return `import { migration } from 'marg/db'
-
-export default migration({
-  up: (schema) =>
-    schema.table('${table}', (table) => {
-      //
-    }),
-
-  down: (schema) =>
-    schema.table('${table}', (table) => {
-      //
-    }),
-})
-`
-}
-
-function blankStub() {
-  return `import { migration } from 'marg/db'
-
-export default migration({
-  up: async (schema) => {
-    //
-  },
-
-  down: async (schema) => {
-    //
-  },
-})
-`
 }

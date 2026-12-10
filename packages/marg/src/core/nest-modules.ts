@@ -10,6 +10,8 @@ export interface NestModules {
   readonly providedBy: ReadonlyMap<unknown, string>
   /** Classes Nest creates inside those modules (class providers and controllers). */
   readonly classes: ReadonlySet<Type>
+  /** The controllers of those modules (for `marg route:list`). */
+  readonly controllers: ReadonlySet<Type>
 }
 
 interface ModuleInfo {
@@ -78,6 +80,7 @@ export async function readNestModules(imports: readonly NestModuleImport[]): Pro
 
   const providedBy = new Map<unknown, string>()
   const classes = new Set<Type>()
+  const controllers = new Set<Type>()
   for (const info of modules.values()) {
     for (const provider of info.providers) {
       const value = await unwrap(provider)
@@ -88,10 +91,13 @@ export async function readNestModules(imports: readonly NestModuleImport[]): Pro
     }
     for (const controller of info.controllers) {
       const value = await unwrap(controller)
-      if (typeof value === 'function') classes.add(value as Type)
+      if (typeof value === 'function') {
+        classes.add(value as Type)
+        controllers.add(value as Type)
+      }
     }
   }
-  return { visible, providedBy, classes }
+  return { visible, providedBy, classes, controllers }
 }
 
 interface DynamicModuleLike {

@@ -11,15 +11,14 @@ marg serve              # run the app (backend only); it restarts when a file ch
 marg build              # build for production: dist/ (and the frontend: public/build/)
 marg start              # run the built app (production)
 marg test               # run the tests once (`marg test --watch`, `marg test tests/feature/posts`)
-marg make:migration create_posts_table   # new migration in database/migrations
+marg list               # every command, yours too (`marg <command> --help`: its options)
+marg route:list         # every route (`--path=posts`, `--method=GET`, `--json`)
 marg migrate            # run the migrations that have not run yet
 marg migrate:rollback   # undo the last batch of migrations
 marg db:types           # write database/types.ts from the migrations (no database needed)
 marg db:types --check   # fail when database/types.ts is out of date (for CI)
 marg db:seed            # run database/seeders/DatabaseSeeder (in one transaction)
 marg migrate:fresh --seed   # drop every table, migrate, then seed
-marg make:seeder PostSeeder # new seeder in database/seeders
-marg make:factory PostFactory  # new factory in database/factories
 marg key:generate       # new APP_KEY in .env (it signs the cookies; logs everyone out)
 marg auth:prune-tokens  # delete API tokens that expired more than 24 hours ago
 marg cache:clear        # remove every cache item and lock (`marg cache:clear redis`: one store)
@@ -28,37 +27,66 @@ pnpm install            # install packages
 pnpm check              # format + lint (Biome) + type checks; `pnpm check:fix` fixes format and lint
 ```
 
+### Make files with `marg make:` (always)
+
+They write the file in the right folder, in the right shape, and never write over a file
+(`--force` does).
+
+```bash
+marg make:model Post --all          # model + migration, factory, seeder, policy, requests, API controller
+marg make:model Post -mfsc          # pick: -m migration, -f factory, -s seeder, -c controller,
+                                    #       -p policy, -R requests (Store/UpdatePostRequest), --api
+marg make:controller PostController --api      # or --model=Post; prints the routes to add
+marg make:request StorePostRequest  # authorize() says no until you say who may
+marg make:policy PostPolicy --model=Post       # also names it in the model's extends line
+marg make:test PostTest             # tests/feature/post.test.ts (--unit: tests/unit/)
+marg make:command PrunePosts        # src/console/PrunePosts.ts, the command posts:prune
+marg make:migration create_posts_table         # new migration in database/migrations
+marg make:seeder PostSeeder         # new seeder in database/seeders
+marg make:factory PostFactory       # new factory in database/factories
+marg stub:publish                   # copy the templates to stubs/; make: then uses yours
+```
+
+- `make:model -m` updates `database/types.ts` at once, so the new model type-checks.
+- Routes are never added for you: `make:controller --api` (and `--all`) prints the lines to add
+  to `routes/api.ts`.
+- A new policy denies everything: write each rule (return `true` to allow).
+```
+
 The app listens on `PORT` from `.env` (default 3000). `marg dev` and `marg serve` restart the app
 when `.env` changes.
 
 ## Where things go
 
 ```
-bootstrap/app.ts            the app: `export default createApp()` (add extra Nest modules in `imports`)
-config/                     config, one file per topic (config/app.ts is `Config.app`)
-config/index.ts             lists every config file, so `Config` is typed
-routes/api.ts               API routes; every path here starts with /api
-routes/web.ts               (optional) routes with no prefix
-src/http/controllers/       controllers, one class per file, named like PostController
-src/http/requests/          request classes (validation + who may), named like StorePostRequest
-src/policies/               policies (who can do what to a model), named like PostPolicy
-src/services/               services (plain classes), named like PostService
-src/models/                 models, one class per file, named like Post (table: posts)
-database/migrations/        migrations, one file each: YYYY_MM_DD_HHMMSS_name.ts
-database/types.ts           the tables, generated from the migrations (do not edit; commit it)
-database/factories/         model factories (fake data), named like UserFactory
-database/seeders/           seeders; `marg db:seed` runs DatabaseSeeder
-resources/js/               the frontend (React + TypeScript): main.tsx starts it, App.tsx is the page
-resources/css/app.css       styles (Tailwind)
-resources/views/app.html    the HTML page the frontend runs in
-public/                     files served as they are (public/build/: the built frontend)
-tests/feature/              feature tests (requests to the app): posts.test.ts
-tests/unit/                 unit tests (plain functions and classes, no app)
-```
+bootstrap/app.ts the app: `export default createApp()` (add extra Nest modules in `imports`)
+config/ config, one file per topic (config/app.ts is `Config.app`)
+config/index.ts lists every config file, so `Config` is typed
+routes/api.ts API routes; every path here starts with /api
+routes/web.ts (optional) routes with no prefix
+src/http/controllers/ controllers, one class per file, named like PostController
+src/http/requests/ request classes (validation + who may), named like StorePostRequest
+src/policies/ policies (who can do what to a model), named like PostPolicy
+src/services/ services (plain classes), named like PostService
+src/models/ models, one class per file, named like Post (table: posts)
+src/console/ your own commands (`marg posts:prune`), one per file
+database/migrations/ migrations, one file each: YYYY_MM_DD_HHMMSS_name.ts
+database/types.ts the tables, generated from the migrations (do not edit; commit it)
+database/factories/ model factories (fake data), named like UserFactory
+database/seeders/ seeders; `marg db:seed` runs DatabaseSeeder
+resources/js/ the frontend (React + TypeScript): main.tsx starts it, App.tsx is the page
+resources/css/app.css styles (Tailwind)
+resources/views/app.html the HTML page the frontend runs in
+public/ files served as they are (public/build/: the built frontend)
+tests/feature/ feature tests (requests to the app): posts.test.ts
+tests/unit/ unit tests (plain functions and classes, no app)
+stubs/ (optional, from `marg stub:publish`) your templates for `marg make:`
+
+````
 
 ## Add an endpoint
 
-1. Create `src/http/controllers/PostController.ts`:
+1. Create `src/http/controllers/PostController.ts` (`marg make:controller PostController`):
 
    ```ts
    export class PostController {
@@ -66,9 +94,9 @@ tests/unit/                 unit tests (plain functions and classes, no app)
        return { posts: [] }
      }
    }
-   ```
+````
 
-   A controller is a plain class. Extending `Controller` from `marg/http` is optional.
+A controller is a plain class. Extending `Controller` from `marg/http` is optional.
 
 2. Add one line to `routes/api.ts`:
 
@@ -722,8 +750,53 @@ React + TypeScript + Vite + Tailwind, in the same repo and `package.json` as the
   `tsc --project resources/js` from the `check` script. `marg dev` then works like `marg serve`.
 - Later: Vue, Svelte and Inertia starters.
 
+## Your own commands
+
+```ts
+// src/console/PrunePosts.ts (make it: marg make:command PrunePosts)
+import { argument, command, option } from 'marg/console'
+import { now } from 'marg/core'
+import { Post } from '../models/Post.js'
+
+export default command('posts:prune', {
+  description: 'Delete old drafts',
+  arguments: { status: argument.string().default('draft') }, // marg posts:prune draft
+  options: {
+    days: option.number().default(30).short('d').description('keep this many days'),
+    dryRun: option.boolean(), // --dry-run
+  },
+  async handle({ status, days, dryRun }, console) {
+    const before = new Date(now().getTime() - days * 24 * 60 * 60 * 1000)
+    const query = Post.query().where('status', status).where('createdAt', '<', before)
+    if (dryRun) return console.info(`Would delete ${await query.count()} posts`)
+    if (!(await console.confirm('Delete them?', true))) return 1 // the exit code
+    console.success(`Deleted ${await query.delete()} posts`)
+  },
+})
+```
+
+- Run: `marg posts:prune --days=90` (or `-d 90`). Found automatically in `src/console/`: one
+  `export default command(…)` per file, no list to add it to. `marg list` and
+  `marg posts:prune --help` show it.
+- Input is typed and checked: `argument.string() / number() / list()`, `option.string() /
+  number() / boolean() / list()` (`--tag=a --tag=b`), with `.required()`, `.default(…)`,
+  `.description(…)`, `.short('d')`. Without `required()` or `default()` a value may be
+  `undefined`. Bad input (`--days=abc`, a missing required value) stops with a message and exit
+  code 2, before the app starts.
+- The app runs without HTTP: models, `DB`, `Config`, `Cache`, `Log` and policies work. Services:
+  `inject: { posts: PostService }`, then `handle(input, console, { posts })` (constructor
+  injection works).
+- Output: `console.info`, `success`, `line`, `newLine`, `table(headers, rows)` (stdout);
+  `console.warn`, `error` (stderr). Questions: `ask(question, { default })`, `secret`,
+  `confirm(question, default)`, `choice(question, choices, default)`. With `-n`
+  (`--no-interaction`) or no terminal they take the default.
+- Exit code: what `handle` returns (nothing is 0); a thrown error prints its message and is 1.
+- A name of a built-in command (`migrate`, `make:model`, …) is an error: pick another.
+- Without `LOG_LEVEL` set, commands log from `info` up (no SQL lines).
+
 ## Rules
 
+- Create files with `marg make:…` (see Commands): right folder, right shape.
 - Routes live in route files, not in decorators. `[PostController, 'index']` is type-checked: a
   wrong method name is a TypeScript error.
 - `Route.group({ prefix: '/admin', middleware: ['auth'] }, () => { … })` shares a prefix and

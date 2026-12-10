@@ -1,5 +1,6 @@
-/** marg/cli: The marg command: new, dev, serve, build, start, make:*, migrate, db:*. */
+/** marg/cli: The marg command: new, dev, serve, build, start, make:*, migrate, db:*, and yours. */
 import { build } from './build.js'
+import { builtInCommands, builtInHelp, builtInNames, listText } from './commands.js'
 import { margVersion } from './marg-package.js'
 import {
   createNewApp,
@@ -12,63 +13,46 @@ import {
 } from './new-app.js'
 import { serve } from './serve.js'
 
-const help = `Marg ${margVersion()}
-
-Usage:
-  marg new <name> [--git] [--no-install] [--database=sqlite] [--auth=api] [--frontend=react]
-                                           create a new app in the folder <name>
-  marg dev                                 run the app and its frontend (Vite) on one URL,
-                                           with hot reload; restart the app on changes
-  marg serve                               run the app (backend only), restart on changes
-  marg build                               build for production: dist/ (and public/build/)
-  marg start                               run the built app (production)
-  marg key:generate [--show] [--force]     set a new APP_KEY in .env (it signs cookies)
-  marg test [<filter>] [--watch] [...]     run the tests in tests/ (Vitest; other options go to it)
-
-Database:
-  marg make:migration <name> [--create=<table>] [--table=<table>]
-                                           create a migration in database/migrations
-  marg migrate [--seed] [--force]          run the migrations that have not run yet
-  marg migrate:status                      show which migrations ran
-  marg migrate:rollback [--step=<n>] [--force]
-                                           undo the last batch (or the last <n> migrations)
-  marg migrate:fresh [--seed] [--force]    drop every table, then run every migration
-  marg db:types [--check] [--from-database]
-                                           write database/types.ts from the migrations
-  marg db:seed [<name>] [--force]          run database/seeders/DatabaseSeeder (or <name>)
-  marg make:seeder <name>                  create a seeder in database/seeders
-  marg make:factory <name>                 create a factory in database/factories
-
-Auth:
-  marg auth:prune-tokens [--hours=24]      delete API tokens that expired more than <hours> ago
-
-Cache:
-  marg cache:clear [<store>]               remove every cache item and lock (default: CACHE_STORE)
-  marg cache:prune [<store>]               delete expired cache items and locks (database store)
-
-Options for new:
-  --git                  create a git repo with a first commit
-  --no-install           do not install the packages
-  --database=<driver>    sqlite (default), pgsql, mysql or mariadb
-  --auth=<kit>           api (default): register, login, logout, /api/user and API tokens,
-                         as code in the app; none: only the core (build your own)
-  --frontend=<kit>       react (default): React + TypeScript + Vite + Tailwind in resources/;
-                         none: no frontend (an API only). Vue, Svelte and Inertia: later
-
---seed: run the seeders after the migrations (database/seeders/DatabaseSeeder).
---check (db:types): write nothing; fail when database/types.ts does not match the migrations.
---from-database (db:types): read a live database instead (for migrations that run raw SQL).
---force: no questions (runs in production, creates a missing database).`
+/** `make:model`'s one-letter flags (they combine: `-mfsc`). */
+const modelShortFlags: Readonly<Record<string, string>> = {
+  m: '--migration',
+  f: '--factory',
+  s: '--seed',
+  c: '--controller',
+  p: '--policy',
+  R: '--requests',
+  a: '--all',
+}
 
 /** Runs the `marg` command with the given arguments. Returns the exit code. */
 export async function main(args: readonly string[]): Promise<number> {
-  const [command, ...rest] = args
-  const flags = rest.filter((arg) => arg.startsWith('--'))
-  const values = rest.filter((arg) => !arg.startsWith('--'))
+  const [command, ...given] = args
+  // `make:model Post -mfsc` is `make:model Post --migration --factory --seed --controller`.
+  const rest =
+    command === 'make:model'
+      ? given.flatMap((arg) =>
+          /^-[a-zA-Z]+$/.test(arg)
+            ? [...arg.slice(1)].map((letter) => modelShortFlags[letter] ?? `-${letter}`)
+            : [arg],
+        )
+      : given
+  const flags = rest.filter((arg) => arg.startsWith('-'))
+  const values = rest.filter((arg) => !arg.startsWith('-'))
   const option = (name: string) =>
     flags.find((flag) => flag.startsWith(`--${name}=`))?.slice(name.length + 3)
   const unknownFlags = (...known: string[]) =>
     flags.filter((flag) => !known.includes(flag.replace(/=.*$/, '')))
+
+  // `marg make:model --help` (not `marg test --help`: Vitest's options are the useful ones there).
+  const builtIn = builtInCommands.find((known) => known.name === command)
+  if (
+    builtIn !== undefined &&
+    command !== 'test' &&
+    (flags.includes('--help') || flags.includes('-h'))
+  ) {
+    console.log(builtInHelp(builtIn))
+    return 0
+  }
 
   try {
     switch (command) {
@@ -90,7 +74,7 @@ export async function main(args: readonly string[]): Promise<number> {
           console.error(`--frontend must be one of: ${newAppFrontends.join(', ')}\n`)
           return 1
         }
-        if (name === undefined || unknown.length > 0) return usageError(unknown)
+        if (name === undefined || unknown.length > 0) return usageError(unknown, command)
         createNewApp({
           name,
           parentFolder: process.cwd(),
@@ -108,7 +92,8 @@ export async function main(args: readonly string[]): Promise<number> {
       }
       case 'key:generate': {
         const unknown = unknownFlags('--show', '--force')
-        if (values.length > 0 || unknown.length > 0) return usageError([...values, ...unknown])
+        if (values.length > 0 || unknown.length > 0)
+          return usageError([...values, ...unknown], command)
         const { keyGenerate } = await import('./key.js')
         return keyGenerate({
           appFolder: process.cwd(),
@@ -118,7 +103,8 @@ export async function main(args: readonly string[]): Promise<number> {
       }
       case 'auth:prune-tokens': {
         const unknown = unknownFlags('--hours')
-        if (values.length > 0 || unknown.length > 0) return usageError([...values, ...unknown])
+        if (values.length > 0 || unknown.length > 0)
+          return usageError([...values, ...unknown], command)
         const hours = option('hours')
         if (hours !== undefined && !/^\d+$/.test(hours)) {
           console.error('--hours must be a whole number, like --hours=24')
@@ -134,7 +120,8 @@ export async function main(args: readonly string[]): Promise<number> {
       }
       case 'cache:clear':
       case 'cache:prune': {
-        if (values.length > 1 || flags.length > 0) return usageError([...values.slice(1), ...flags])
+        if (values.length > 1 || flags.length > 0)
+          return usageError([...values.slice(1), ...flags], command)
         const { useTypeScriptSource } = await import('./app-source.js')
         useTypeScriptSource()
         const { cacheCommand } = await import('./database.js')
@@ -149,7 +136,7 @@ export async function main(args: readonly string[]): Promise<number> {
       case 'serve':
       case 'build':
       case 'start': {
-        if (rest.length > 0) return usageError(rest)
+        if (rest.length > 0) return usageError(rest, command)
         if (command === 'serve') await serve(process.cwd())
         if (command === 'build') await build(process.cwd())
         if (command === 'dev') {
@@ -164,14 +151,15 @@ export async function main(args: readonly string[]): Promise<number> {
       }
       case 'make:migration': {
         const [name] = values
-        const unknown = unknownFlags('--create', '--table')
-        if (name === undefined || unknown.length > 0) return usageError(unknown)
-        const { makeMigration } = await import('./database.js')
+        const unknown = unknownFlags('--create', '--table', '--force')
+        if (name === undefined || unknown.length > 0) return usageError(unknown, command)
+        const { makeMigration } = await import('./make.js')
         const create = option('create')
         const table = option('table')
         makeMigration({
           appFolder: process.cwd(),
           name,
+          force: flags.includes('--force'),
           ...(create === undefined ? {} : { create }),
           ...(table === undefined ? {} : { table }),
         })
@@ -180,12 +168,107 @@ export async function main(args: readonly string[]): Promise<number> {
       case 'make:seeder':
       case 'make:factory': {
         const [name] = values
-        if (name === undefined || values.length > 1 || flags.length > 0) {
-          return usageError([...values.slice(1), ...flags])
+        const unknown = unknownFlags('--force')
+        if (name === undefined || values.length > 1 || unknown.length > 0) {
+          return usageError([...values.slice(1), ...unknown], command)
         }
-        const { makeSeeder, makeFactory } = await import('./database.js')
+        const { makeSeeder, makeFactory } = await import('./make.js')
         const make = command === 'make:seeder' ? makeSeeder : makeFactory
-        make({ appFolder: process.cwd(), name })
+        make({ appFolder: process.cwd(), name, force: flags.includes('--force') })
+        return 0
+      }
+      case 'make:model': {
+        const [name] = values
+        const unknown = unknownFlags(...Object.values(modelShortFlags), '--api', '--force')
+        if (name === undefined || values.length > 1 || unknown.length > 0) {
+          return usageError([...values.slice(1), ...unknown], command)
+        }
+        const all = flags.includes('--all')
+        const flag = (name: string) => all || flags.includes(name)
+        const { makeModel } = await import('./make.js')
+        const migration = flag('--migration')
+        makeModel({
+          appFolder: process.cwd(),
+          name,
+          migration,
+          factory: flag('--factory'),
+          seed: flag('--seed'),
+          controller: flag('--controller'),
+          policy: flag('--policy'),
+          requests: flag('--requests'),
+          api: flag('--api'),
+          force: flags.includes('--force'),
+        })
+        // The new table is in database/types.ts at once, so `Model<'posts'>` type-checks.
+        if (migration) await writeDatabaseTypes()
+        return 0
+      }
+      case 'make:controller':
+      case 'make:request':
+      case 'make:policy':
+      case 'make:test':
+      case 'make:command': {
+        const [name] = values
+        const allowed = {
+          'make:controller': ['--api', '--model'],
+          'make:request': [],
+          'make:policy': ['--model'],
+          'make:test': ['--unit'],
+          'make:command': ['--command'],
+        }[command]
+        const unknown = unknownFlags('--force', ...allowed)
+        if (name === undefined || values.length > 1 || unknown.length > 0) {
+          return usageError([...values.slice(1), ...unknown], command)
+        }
+        const make = await import('./make.js')
+        const options = { appFolder: process.cwd(), name, force: flags.includes('--force') }
+        const model = option('model')
+        const withModel = model === undefined ? {} : { model }
+        if (command === 'make:controller') {
+          make.makeController({ ...options, api: flags.includes('--api'), ...withModel })
+        }
+        if (command === 'make:request') make.makeRequest(options)
+        if (command === 'make:policy') make.makePolicy({ ...options, ...withModel })
+        if (command === 'make:test') make.makeTest({ ...options, unit: flags.includes('--unit') })
+        if (command === 'make:command') {
+          const name = option('command')
+          make.makeCommand({ ...options, ...(name === undefined ? {} : { command: name }) })
+        }
+        return 0
+      }
+      case 'stub:publish': {
+        const unknown = unknownFlags('--force')
+        if (values.length > 0 || unknown.length > 0) {
+          return usageError([...values, ...unknown], command)
+        }
+        const { publishStubs } = await import('./stubs.js')
+        return publishStubs({ appFolder: process.cwd(), force: flags.includes('--force') })
+      }
+      case 'route:list': {
+        const unknown = unknownFlags('--path', '--method', '--json')
+        if (values.length > 0 || unknown.length > 0) {
+          return usageError([...values, ...unknown], command)
+        }
+        const { routeList } = await import('./route-list.js')
+        const path = option('path')
+        const method = option('method')
+        return await routeList({
+          appFolder: process.cwd(),
+          json: flags.includes('--json'),
+          ...(path === undefined ? {} : { path }),
+          ...(method === undefined ? {} : { method }),
+        })
+      }
+      case 'list': {
+        if (rest.length > 0) return usageError(rest, command)
+        const { listAppCommands } = await import('./app-commands.js')
+        const appCommands = await listAppCommands(process.cwd(), builtInNames)
+        console.log(
+          listText(
+            margVersion(),
+            appCommands.map(({ definition }) => definition),
+          ),
+        )
         return 0
       }
       case 'migrate':
@@ -202,7 +285,7 @@ export async function main(args: readonly string[]): Promise<number> {
         )
         const allowedValues = command === 'db:seed' ? 1 : 0
         if (values.length > allowedValues || unknown.length > 0) {
-          return usageError([...values.slice(allowedValues), ...unknown])
+          return usageError([...values.slice(allowedValues), ...unknown], command)
         }
         const step = option('step')
         if (step !== undefined && !/^[1-9]\d*$/.test(step)) {
@@ -248,11 +331,28 @@ export async function main(args: readonly string[]): Promise<number> {
       case undefined:
       case 'help':
       case '--help':
-      case '-h':
-        console.log(help)
+      case '-h': {
+        // `marg help make:model` is `marg make:model --help`.
+        const [name] = values
+        const known = builtInCommands.find((builtIn) => builtIn.name === name)
+        if (known !== undefined) {
+          console.log(builtInHelp(known))
+          return 0
+        }
+        if (name !== undefined) return main([name, '--help'])
+        console.log(listText(margVersion(), []))
+        console.log('\nYour own commands (src/console/): marg list')
         return 0
-      default:
-        return usageError([command])
+      }
+      default: {
+        if (command.startsWith('-')) return usageError([command])
+        // The app's own commands (src/console/).
+        const { runAppCommand } = await import('./app-commands.js')
+        const code = await runAppCommand(process.cwd(), command, given, builtInNames)
+        if (code !== undefined) return code
+        console.error(`There is no command '${command}'. Run \`marg list\` to see every command.`)
+        return 1
+      }
     }
   } catch (error) {
     console.error(`\n${error instanceof Error ? error.message : String(error)}`)
@@ -260,8 +360,20 @@ export async function main(args: readonly string[]): Promise<number> {
   }
 }
 
-function usageError(unknown: readonly string[]) {
+function usageError(unknown: readonly string[], command?: string) {
   if (unknown.length > 0) console.error(`Unknown: ${unknown.join(' ')}\n`)
-  console.error(help)
+  const builtIn = builtInCommands.find((known) => known.name === command)
+  console.error(builtIn === undefined ? listText(margVersion(), []) : builtInHelp(builtIn))
   return 1
+}
+
+/** `marg db:types`, after `make:model -m` (only apps with a database). */
+async function writeDatabaseTypes() {
+  const { existsSync } = await import('node:fs')
+  const { join } = await import('node:path')
+  if (!existsSync(join(process.cwd(), 'config', 'database.ts'))) return
+  const { useTypeScriptSource } = await import('./app-source.js')
+  useTypeScriptSource()
+  const { databaseTypes } = await import('./database.js')
+  await databaseTypes({ appFolder: process.cwd() })
 }

@@ -607,25 +607,52 @@ marg new my-app --git
 ### Commands
 
 ```
-marg new my-app              create a new app
-marg dev                     development: watch files, backend + Vite frontend, regenerate the API client and db:types
-marg serve                   run the backend only, in watch mode (API work, no frontend): the TypeScript 7 compiler watches, Node restarts on changes
+marg new my-app              create a new app (--auth=api|none, --frontend=react|none, --database=…, --git)
+marg dev                     development: backend + Vite on one URL, hot reload, db:types refresh
+marg serve                   backend only, watch mode
+marg build                   build backend + frontend for deploy (checks types, saves the injection list)
 marg start                   production: run the built app
-marg build                   build backend + frontend for deploy (also saves the discovery manifest)
+marg test                    run the tests (Vitest)
 
-marg make:model Post         create a model (+ migration with --migration)
-marg make:controller PostController
+marg make:model Post -mfsc   model (+ -m migration, -f factory, -s seeder, -c controller, -p policy, --all)
+marg make:controller PostController --api
 marg make:request StorePostRequest
-marg make:policy PostPolicy
-marg make:resource PostResource
+marg make:policy PostPolicy --model=Post
+marg make:test PostTest      (--unit for tests/unit)
+marg make:command PrunePosts
 marg make:migration create_posts_table
+marg make:seeder / make:factory
+marg stub:publish            copy the templates to stubs/ to change the house style
 
-marg migrate                 run migrations: create and change tables in the database (like `artisan migrate`), nothing else
-marg migrate:rollback        undo the last migrations (uses `down`)
+marg migrate / migrate:status / migrate:rollback / migrate:fresh
 marg db:types                build database/types.ts from the migration files (--check, --from-database)
-marg route:list              show all routes
-marg test                    run the tests
+marg db:seed
+marg route:list              all routes (--path, --method, --json)
+marg cache:clear / cache:prune
+marg key:generate
+marg auth:prune-tokens
 ```
+
+### Your own commands (decided 2026-12-10)
+
+Checked against Laravel PHP, Rust and Go. Typed like Rust and Go, found automatically, no registration:
+
+```ts
+// src/console/PrunePosts.ts
+export default command('posts:prune', {
+  description: 'Delete old drafts',
+  options: { days: option.number().default(30) },
+  async handle({ days }, console) {
+    const count = await Post.query().where('createdAt', '<', daysAgo(days)).delete()
+    console.success(`Deleted ${count} drafts`)
+  },
+})
+```
+
+- Run with `marg posts:prune --days=90`; `marg list` and `--help` show it.
+- Prompts: `console.ask`, `console.confirm`, `console.choice`.
+- Models, `DB`, `Config`, `Cache` and `Log` work inside commands.
+- **Later:** `marg tinker` (a REPL with the app loaded).
 
 ---
 
@@ -751,6 +778,7 @@ docs/                   framework docs (shipped inside the package too)
 - Name: **Marg** (Hindi for "the path, the way"). CLI `marg`.
 - Packaging: **one npm package, `marg`**, like Laravel ships one package in PHP, Rust and Go. Parts are imported as `marg/<part>` (section 17).
 - Query builder: **Kysely** (see [research/KYSELY.md](research/KYSELY.md)).
+- CLI (2026-12-10): generators `make:model` (`-mfsc`, `--all`), `make:controller --api`, `make:request`, `make:policy --model`, `make:test`, `make:command`; **typed own commands** in `src/console/`, found automatically; `route:list` with `--path/--method/--json`; `stub:publish`; `tinker` later (section 15).
 - Testing (2026-12-10): **`test('…', async ({ app }) => …)`** from `marg/testing`; `tests/feature`, `tests/unit`, `marg test`; transaction per test, SQLite in memory, PG/MySQL copy per worker; same-site test client (CSRF passes); time travel; `Log.fake()` (section 16).
 - Frontend (2026-12-10): **`--frontend=react` (default) or `none`**; **Inertia optional, never enforced**; code in `resources/js`; React + TS + Vite + Tailwind; **`marg dev`** = backend + Vite on one URL; **`marg build`** → `public/build`, served by the backend with SPA fallback; starter `api()` helper; `npm run check` (section 12).
 - Cache and Log (2026-12-10): stores **database** (default), **memory**, **redis**; lifetimes as typed strings (`'10 minutes'`) or seconds, `forever` allowed; atomic locks; no tags; `Log` configured by `.env` only (`LOG_LEVEL`, `LOG_FORMAT`, `LOG_CHANNEL`), request id on every line, 5xx logged, same output as Nest's `Logger` (section 7).
