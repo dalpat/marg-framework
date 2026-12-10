@@ -1,37 +1,61 @@
 /** marg/cli: The marg command: new, dev, serve, start, build, make:*, migrate. */
 import { build } from './build.js'
 import { margVersion } from './marg-package.js'
-import { createNewApp } from './new-app.js'
+import { createNewApp, type NewAppDatabase, newAppDatabases } from './new-app.js'
 import { serve } from './serve.js'
 
 const help = `Marg ${margVersion()}
 
 Usage:
-  marg new <name> [--git] [--no-install]   create a new app in the folder <name>
+  marg new <name> [--git] [--no-install] [--database=sqlite]
+                                           create a new app in the folder <name>
   marg serve                               run the app (backend only), restart on changes
   marg build                               compile the app to dist/ for production
 
+Database:
+  marg make:migration <name> [--create=<table>] [--table=<table>]
+                                           create a migration in database/migrations
+  marg migrate [--force]                   run the migrations that have not run yet
+  marg migrate:status                      show which migrations ran
+  marg migrate:rollback [--step=<n>] [--force]
+                                           undo the last batch (or the last <n> migrations)
+  marg migrate:fresh [--force]             drop every table, then run every migration
+  marg db:types                            read the database and write database/types.ts
+
 Options for new:
-  --git          create a git repo with a first commit
-  --no-install   do not install the packages`
+  --git                  create a git repo with a first commit
+  --no-install           do not install the packages
+  --database=<driver>    sqlite (default), pgsql, mysql or mariadb
+
+--force: no questions (runs in production, creates a missing database).`
 
 /** Runs the `marg` command with the given arguments. Returns the exit code. */
 export async function main(args: readonly string[]): Promise<number> {
   const [command, ...rest] = args
   const flags = rest.filter((arg) => arg.startsWith('--'))
   const values = rest.filter((arg) => !arg.startsWith('--'))
+  const option = (name: string) =>
+    flags.find((flag) => flag.startsWith(`--${name}=`))?.slice(name.length + 3)
+  const unknownFlags = (...known: string[]) =>
+    flags.filter((flag) => !known.includes(flag.replace(/=.*$/, '')))
 
   try {
     switch (command) {
       case 'new': {
         const [name] = values
-        const unknown = flags.filter((flag) => !['--git', '--no-install'].includes(flag))
+        const unknown = unknownFlags('--git', '--no-install', '--database')
+        const database = option('database') ?? 'sqlite'
+        if (!newAppDatabases.includes(database as NewAppDatabase)) {
+          console.error(`--database must be one of: ${newAppDatabases.join(', ')}\n`)
+          return 1
+        }
         if (name === undefined || unknown.length > 0) return usageError(unknown)
         createNewApp({
           name,
           parentFolder: process.cwd(),
           git: flags.includes('--git'),
           install: !flags.includes('--no-install'),
+          database: database as NewAppDatabase,
         })
         return 0
       }
@@ -41,6 +65,50 @@ export async function main(args: readonly string[]): Promise<number> {
       case 'build':
         await build(process.cwd())
         return 0
+      case 'make:migration': {
+        const [name] = values
+        const unknown = unknownFlags('--create', '--table')
+        if (name === undefined || unknown.length > 0) return usageError(unknown)
+        const { makeMigration } = await import('./database.js')
+        const create = option('create')
+        const table = option('table')
+        makeMigration({
+          appFolder: process.cwd(),
+          name,
+          ...(create === undefined ? {} : { create }),
+          ...(table === undefined ? {} : { table }),
+        })
+        return 0
+      }
+      case 'migrate':
+      case 'migrate:status':
+      case 'migrate:rollback':
+      case 'migrate:fresh':
+      case 'db:types': {
+        const unknown = unknownFlags(
+          '--force',
+          ...(command === 'migrate:rollback' ? ['--step'] : []),
+        )
+        if (values.length > 0 || unknown.length > 0) return usageError([...values, ...unknown])
+        const step = option('step')
+        if (step !== undefined && !/^[1-9]\d*$/.test(step)) {
+          console.error('--step must be a whole number, like --step=2')
+          return 1
+        }
+        // Commands run the app's TypeScript source directly (migrations, config).
+        const { useTypeScriptSource } = await import('./app-source.js')
+        useTypeScriptSource()
+        const commands = await import('./database.js')
+        const options = { appFolder: process.cwd(), force: flags.includes('--force') }
+        if (command === 'migrate') return await commands.migrate(options)
+        if (command === 'migrate:status') return await commands.migrateStatus(options)
+        if (command === 'migrate:fresh') return await commands.migrateFresh(options)
+        if (command === 'db:types') return await commands.databaseTypes(options)
+        return await commands.migrateRollback({
+          ...options,
+          ...(step === undefined ? {} : { steps: Number(step) }),
+        })
+      }
       case '--version':
       case '-v':
         console.log(margVersion())

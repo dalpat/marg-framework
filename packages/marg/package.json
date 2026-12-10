@@ -28,6 +28,10 @@
       "types": "./dist/orm/index.d.ts",
       "default": "./dist/orm/index.js"
     },
+    "./db": {
+      "types": "./dist/db/index.d.ts",
+      "default": "./dist/db/index.js"
+    },
     "./auth": {
       "types": "./dist/auth/index.d.ts",
       "default": "./dist/auth/index.js"
@@ -61,6 +65,11 @@
     "@nestjs/config": "12.1.1",
     "@nestjs/core": "12.6.3",
     "@nestjs/platform-express": "12.6.3",
+    "@types/better-sqlite3": "9.6.0",
+    "@types/pg": "8.23.1",
+    "better-sqlite3": "13.2.0",
+    "mysql2": "3.26.3",
+    "pg": "8.23.1",
     "reflect-metadata": "0.2.2",
     "rxjs": "7.8.2"
   },
@@ -73,9 +82,24 @@
     "@nestjs/core": "12.6.3",
     "@nestjs/platform-express": "12.6.3",
     "reflect-metadata": "0.2.2",
-    "rxjs": "7.8.2"
+    "rxjs": "7.8.2",
+    "better-sqlite3": "13.2.0",
+    "mysql2": "3.26.3",
+    "pg": "8.23.1"
   },
   "dependencies": {
+    "kysely": "0.29.9",
     "oxc-parser": "0.162.0"
+  },
+  "peerDependenciesMeta": {
+    "better-sqlite3": {
+      "optional": true
+    },
+    "mysql2": {
+      "optional": true
+    },
+    "pg": {
+      "optional": true
+    }
   }
 }

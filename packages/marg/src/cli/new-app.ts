@@ -1,15 +1,11 @@
 import { spawnSync } from 'node:child_process'
-import {
-  copyFileSync,
-  cpSync,
-  existsSync,
-  readdirSync,
-  readFileSync,
-  renameSync,
-  writeFileSync,
-} from 'node:fs'
+import { cpSync, existsSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { basename, join, relative, resolve } from 'node:path'
 import { margPackageDirectory, margVersion, runsFromMargRepo } from './marg-package.js'
+
+/** The databases `marg new --database=…` knows. */
+export const newAppDatabases = ['sqlite', 'pgsql', 'mysql', 'mariadb'] as const
+export type NewAppDatabase = (typeof newAppDatabases)[number]
 
 export interface NewAppOptions {
   /** The app name, also its folder name, for example `my-app`. */
@@ -20,6 +16,8 @@ export interface NewAppOptions {
   readonly git: boolean
   /** Install the packages (with pnpm when it is there, else npm). */
   readonly install: boolean
+  /** The database the app uses (`DB_CONNECTION` in `.env`). Default: `sqlite`. */
+  readonly database?: NewAppDatabase
   /** Where to print progress. */
   readonly log?: (line: string) => void
 }
@@ -51,19 +49,44 @@ export function createNewApp(options: NewAppOptions) {
   if (existsSync(join(appFolder, 'gitignore'))) {
     renameSync(join(appFolder, 'gitignore'), join(appFolder, '.gitignore'))
   }
-  copyFileSync(join(appFolder, '.env.example'), join(appFolder, '.env'))
+  const database = options.database ?? 'sqlite'
+  for (const file of ['.env.example', '.env']) {
+    const example = readFileSync(join(appFolder, '.env.example'), 'utf8')
+    writeFileSync(join(appFolder, file), useDatabase(example, database, name))
+  }
   writeAppPackageJson(appFolder, name, margDependency(packageManager, log))
   log(`Created ${name} in ${appFolder}`)
 
   if (options.install) {
     log(`Installing packages with ${packageManager}…`)
     run(packageManager, ['install'], appFolder)
+    // Like `laravel new`: with SQLite, the database is ready at once (it needs no server).
+    if (database === 'sqlite') {
+      const migrated = spawnSync(
+        process.execPath,
+        [join(margPackageDirectory, 'dist', 'cli', 'bin.js'), 'migrate', '--force'],
+        { cwd: appFolder, stdio: 'inherit' },
+      )
+      if (migrated.status !== 0) log('The first `marg migrate` failed. Run it again in the app.')
+    }
   }
   if (options.git) createGitRepo(appFolder, log)
 
   const folderToEnter = relative(options.parentFolder, appFolder) || '.'
   log(`\nDone. Next:\n  cd ${folderToEnter}\n  marg serve`)
   return appFolder
+}
+
+/**
+ * Sets `DB_CONNECTION` in the `.env` text. For a database server, the `DB_*` lines are switched on
+ * with the driver's port and the app name as the database name (like the Laravel installer).
+ */
+export function useDatabase(envText: string, database: NewAppDatabase, appName: string) {
+  let text = envText.replace(/^DB_CONNECTION=.*$/m, `DB_CONNECTION=${database}`)
+  if (database === 'sqlite') return text
+  text = text.replace(/^# (DB_(HOST|PORT|DATABASE|USERNAME|PASSWORD)=)/gm, '$1')
+  text = text.replace(/^DB_PORT=.*$/m, `DB_PORT=${database === 'pgsql' ? 5432 : 3306}`)
+  return text.replace(/^DB_DATABASE=.*$/m, `DB_DATABASE=${appName.replace(/[-.]/g, '_')}`)
 }
 
 /**

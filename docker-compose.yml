@@ -1,0 +1,43 @@
+# Throwaway databases for Marg's own tests (PostgreSQL and MySQL). Not for apps.
+#   docker compose up -d --wait
+#   MARG_TEST_PGSQL_URL=postgres://marg:secret@127.0.0.1:55432/marg_test \
+#   MARG_TEST_MYSQL_URL=mysql://root:secret@127.0.0.1:53306/marg_test pnpm test
+#   docker compose down -v
+# Uses local images only (pull_policy: never) and unusual host ports, so it never clashes with a
+# database you already run on 5432 or 3306.
+name: marg-test
+
+services:
+  pgsql:
+    image: postgres:18-alpine
+    pull_policy: never
+    environment:
+      POSTGRES_USER: marg
+      POSTGRES_PASSWORD: secret
+      POSTGRES_DB: marg_test
+    ports:
+      - "127.0.0.1:55432:5432"
+    tmpfs:
+      - /var/lib/postgresql
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "marg", "-d", "marg_test"]
+      interval: 2s
+      timeout: 5s
+      retries: 30
+
+  mysql:
+    image: mysql/mysql-server:8.0
+    pull_policy: never
+    environment:
+      MYSQL_ROOT_PASSWORD: secret
+      MYSQL_ROOT_HOST: "%"
+      MYSQL_DATABASE: marg_test
+    ports:
+      - "127.0.0.1:53306:3306"
+    tmpfs:
+      - /var/lib/mysql
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1", "-uroot", "-psecret"]
+      interval: 2s
+      timeout: 5s
+      retries: 60

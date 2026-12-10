@@ -323,7 +323,18 @@ const rows = await DB.kysely().selectFrom('posts').select(['id', 'title']).execu
 ### Databases
 
 - **SQLite is the default** for local development. It needs no setup, so a new app runs right away.
-- **PostgreSQL and MySQL** for production.
+- **PostgreSQL, MySQL and MariaDB** for production.
+- **Switching is one line in `.env`, no ceremony** (decided 2026-12-10):
+  - The starter installs all three drivers (`better-sqlite3`, `pg`, `mysql2`), so nothing needs installing when you switch.
+  - `config/database.ts` reads `DB_CONNECTION` (default `sqlite`), then either `DATABASE_URL` or the parts `DB_HOST`, `DB_PORT`, `DB_DATABASE`, `DB_USERNAME`, `DB_PASSWORD`, with Laravel's defaults (`127.0.0.1`, 5432 / 3306).
+  - `marg migrate` creates the tables in the new database. If the database (or the SQLite file) does not exist, it asks to create it, like Laravel.
+  - `marg serve` re-runs `db:types` after migrations, so `database/types.ts` follows the new database.
+  - If the database can't be reached, start-up and `migrate` show a clear message naming the host and the `.env` keys to check.
+
+```bash
+# .env: from SQLite to PostgreSQL
+DB_CONNECTION=pgsql
+```
 
 ### Migrations
 
@@ -641,6 +652,7 @@ docs/                   framework docs (shipped inside the package too)
 - Name: **Marg** (Hindi for "the path, the way"). CLI `marg`.
 - Packaging: **one npm package, `marg`**, like Laravel ships one package in PHP, Rust and Go. Parts are imported as `marg/<part>` (section 17).
 - Query builder: **Kysely** (see [research/KYSELY.md](research/KYSELY.md)).
+- Database (2026-12-10): **keep `down` and `migrate:rollback`** (Laravel PHP has them; Laravel Rust and Go dropped them on purpose); **switching databases is one line in `.env`**: all three drivers in the starter, `DB_CONNECTION` + `DATABASE_URL` or `DB_*` parts with Laravel's defaults (section 9).
 - `marg migrate` **only runs migrations**: it creates and changes tables, like `artisan migrate`. It does not generate code.
 - Model types **come from the database** via `marg db:types` → `database/types.ts` (committed). Models have no field list (section 9).
 - From the Kysely tests: **per-table model types**, **automatic SQLite table fixes and rebuilds**, **TypeScript 7 recommended** (sections 9 and 17).

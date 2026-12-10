@@ -3,3 +3,9 @@ dist/
 .env
 *.log
 .DS_Store
+
+# SQLite databases (database/database.sqlite)
+*.sqlite
+*.sqlite-journal
+*.sqlite-wal
+*.sqlite-shm

@@ -20,5 +20,5 @@
     "outDir": "dist",
     "sourceMap": true
   },
-  "include": ["bootstrap", "config", "routes", "src"]
+  "include": ["bootstrap", "config", "database/migrations", "database/types.ts", "routes", "src"]
 }

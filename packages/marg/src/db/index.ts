@@ -1,0 +1,27 @@
+/** marg/db: Database connections, migrations and the schema builder (on Kysely). */
+export type { ColumnType, Generated } from 'kysely'
+export type { ColumnKind, DefaultValue, ForeignKeyAction } from './blueprint.js'
+export {
+  Blueprint,
+  ColumnDefinition,
+  ForeignIdColumnDefinition,
+  ForeignKeyDefinition,
+} from './blueprint.js'
+export {
+  DatabaseConfigError,
+  DatabaseConnectionError,
+  DatabaseError,
+  MigrationError,
+  MissingDatabaseError,
+} from './errors.js'
+export type { DatabaseTables } from './manager.js'
+export { DatabaseManager, DB } from './manager.js'
+export type { Migration, MigrationDefinition } from './migration.js'
+export { migration } from './migration.js'
+export { Schema } from './schema.js'
+export type {
+  ConnectionConfig,
+  ConnectionSettings,
+  DatabaseConfig,
+  DatabaseDriver,
+} from './settings.js'

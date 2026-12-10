@@ -1,14 +1,16 @@
 import 'reflect-metadata'
 import { existsSync } from 'node:fs'
 import type { AddressInfo } from 'node:net'
-import { dirname, extname, join, resolve } from 'node:path'
+import { dirname, extname, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { type INestApplication, Module, type Provider } from '@nestjs/common'
 import { ConfigModule } from '@nestjs/config'
 import { NestFactory } from '@nestjs/core'
 import { ExpressAdapter } from '@nestjs/platform-express'
+import { DatabaseManager } from '../db/manager.js'
 import type { ControllerClass } from '../http/route.js'
 import { isMargApp, type MargApp } from './app.js'
+import { findAppFolder, loadEnvFile } from './app-folder.js'
 import { type LoadedConfig, loadConfig, loadedConfigToken } from './config.js'
 import { type AppCode, findControllers, loadRoutes } from './discovery.js'
 import { startFacadeRoot, stopFacadeRoot } from './facade.js'
@@ -43,14 +45,21 @@ export async function startApp(
 ): Promise<RunningApp> {
   const file = resolve(bootstrapFile)
   const code: AppCode = { directory: dirname(dirname(file)), extension: extname(file) }
-  loadEnvFile(code.directory)
+  const appFolder = findAppFolder(code.directory)
+  loadEnvFile(appFolder)
 
   // Config comes first, so `Config` works everywhere in the app, even at the top of a file.
   const config = await loadConfig(code)
   const facades = startFacadeRoot()
   facades.bind(loadedConfigToken, config)
+  let database: DatabaseManager | undefined
 
   try {
+    // Then the database: a wrong `.env` (or a server that is not running) stops start-up now,
+    // with a clear message, instead of failing on the first request.
+    database = await connectDatabase(config, appFolder)
+    facades.bind(DatabaseManager, database)
+
     const app = await loadBootstrapFile(file)
     const routes = await loadRoutes(code)
     applyRoutesToControllers(routes)
@@ -65,7 +74,7 @@ export async function startApp(
     const providers = await prepareInjection(code, app.options.imports ?? [], controllers)
 
     const nest = await NestFactory.create(
-      generatedAppModule(app, controllers, providers, config),
+      generatedAppModule(app, controllers, [...providers, databaseProvider(database)], config),
       new ExpressAdapter(),
       {
         abortOnError: false,
@@ -84,14 +93,32 @@ export async function startApp(
         try {
           await nest.close()
         } finally {
+          await database?.close()
           stopFacadeRoot(facades)
         }
       },
     }
   } catch (error) {
+    await database?.close()
     stopFacadeRoot(facades)
     throw error
   }
+}
+
+/**
+ * Connects to the database of `config/database.ts`, if the app has one. Without it, `DB` gives a
+ * clear error when it is used.
+ */
+async function connectDatabase(config: LoadedConfig, appFolder: string) {
+  const database = (config as { database?: unknown }).database
+  if (database === undefined) return new DatabaseManager(undefined)
+  const { readConnectionSettings } = await import('../db/settings.js')
+  return DatabaseManager.connect(readConnectionSettings(database, appFolder), appFolder)
+}
+
+/** The database connection is a Nest provider too, so constructor injection works. */
+function databaseProvider(database: DatabaseManager | undefined): Provider {
+  return { provide: DatabaseManager, useValue: database }
 }
 
 /** The one Nest module Marg builds for the app. You never write it yourself. */
@@ -123,18 +150,6 @@ async function loadBootstrapFile(file: string) {
     throw new Error(`${file} must end with \`export default createApp()\` (from 'marg/core').`)
   }
   return app
-}
-
-/** Loads `.env` from the app folder (the nearest folder with a package.json). Real env vars win. */
-function loadEnvFile(codeDirectory: string) {
-  for (let folder = codeDirectory; ; folder = dirname(folder)) {
-    if (existsSync(join(folder, 'package.json'))) {
-      const envFile = join(folder, '.env')
-      if (existsSync(envFile)) process.loadEnvFile(envFile)
-      return
-    }
-    if (dirname(folder) === folder) return
-  }
 }
 
 function unique<Item>(items: readonly Item[]) {

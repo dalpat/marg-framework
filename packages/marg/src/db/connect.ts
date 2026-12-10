@@ -1,0 +1,236 @@
+import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
+import { createRequire } from 'node:module'
+import { dirname, join } from 'node:path'
+import { pathToFileURL } from 'node:url'
+import {
+  type Dialect,
+  type Driver,
+  Kysely,
+  MysqlDialect,
+  PostgresDialect,
+  SqliteDialect,
+  sql,
+} from 'kysely'
+import { DatabaseConnectionError, DatabaseError, MissingDatabaseError } from './errors.js'
+import type { AnyKysely } from './schema.js'
+import {
+  type ConnectionSettings,
+  describeLocation,
+  driverTitle,
+  type ServerSettings,
+} from './settings.js'
+
+/**
+ * Opens a connection pool (Kysely) for the settings. Nothing connects until the first query;
+ * `checkConnection` makes one. A SQLite file that does not exist is not created here: that is
+ * `createDatabase`'s job (`marg migrate` asks first).
+ */
+export async function openDatabase(
+  settings: ConnectionSettings,
+  appFolder: string,
+): Promise<AnyKysely> {
+  if (settings.driver === 'sqlite' && settings.file !== ':memory:' && !existsSync(settings.file)) {
+    throw missingDatabase(settings)
+  }
+  const dialect = await createDialect(settings, appFolder)
+  return new Kysely({ dialect: withClearErrors(dialect, settings) })
+}
+
+/** Connects once (`select 1`), so a wrong host or password shows up now, with a clear message. */
+export async function checkConnection(db: AnyKysely) {
+  await sql`select 1`.execute(db)
+}
+
+/** Creates the database (or the SQLite file) of the settings. */
+export async function createDatabase(settings: ConnectionSettings, appFolder: string) {
+  if (settings.driver === 'sqlite') {
+    if (settings.file === ':memory:') return
+    mkdirSync(dirname(settings.file), { recursive: true })
+    // An empty file is an empty SQLite database.
+    writeFileSync(settings.file, '', { flag: 'a' })
+    return
+  }
+  // Connect without the missing database: PostgreSQL to its `postgres` database, MySQL to none.
+  const server: ServerSettings = {
+    ...settings,
+    database: settings.driver === 'pgsql' ? 'postgres' : '',
+  }
+  const db = new Kysely<object>({
+    dialect: withClearErrors(await createDialect(server, appFolder), server),
+  })
+  try {
+    await sql`create database ${sql.id(settings.database)}`.execute(db)
+  } catch (error) {
+    if (error instanceof DatabaseError) throw error
+    throw new DatabaseError(
+      `Marg could not create the ${driverTitle(settings.driver)} database '${settings.database}': ` +
+        `${(error as Error).message}. Create it yourself, or use a user that may create databases.`,
+    )
+  } finally {
+    await db.destroy()
+  }
+}
+
+async function createDialect(settings: ConnectionSettings, appFolder: string): Promise<Dialect> {
+  switch (settings.driver) {
+    case 'sqlite': {
+      const { default: Database } = await importDriver<typeof import('better-sqlite3')>(
+        appFolder,
+        'better-sqlite3',
+      )
+      return new SqliteDialect({
+        database: async () => {
+          const database = new Database(settings.file, {
+            fileMustExist: settings.file !== ':memory:',
+          })
+          if (settings.foreignKeys) database.pragma('foreign_keys = ON')
+          return database
+        },
+      })
+    }
+    case 'pgsql': {
+      const { default: pg } = await importDriver<typeof import('pg')>(appFolder, 'pg')
+      const pool = new pg.Pool({
+        host: settings.host,
+        port: settings.port,
+        database: settings.database,
+        user: settings.username,
+        password: settings.password,
+        connectionTimeoutMillis: 10_000,
+        types: {
+          // bigint (int8) as a number, like PHP's int: ids made by `table.id()` are numbers.
+          getTypeParser: ((oid: number, format?: 'text' | 'binary') =>
+            oid === 20 && format !== 'binary'
+              ? (value: string) => Number(value)
+              : pg.types.getTypeParser(oid, format)) as typeof pg.types.getTypeParser,
+        },
+      })
+      // An idle connection that breaks (the server restarted) must not crash the app.
+      pool.on('error', (error) => {
+        console.error(`The PostgreSQL connection broke: ${error.message}`)
+      })
+      return new PostgresDialect({ pool })
+    }
+    case 'mysql':
+    case 'mariadb': {
+      const { default: mysql } = await importDriver<typeof import('mysql2')>(appFolder, 'mysql2')
+      return new MysqlDialect({
+        pool: mysql.createPool({
+          host: settings.host,
+          port: settings.port,
+          user: settings.username,
+          password: settings.password,
+          ...(settings.database === '' ? {} : { database: settings.database }),
+          connectTimeout: 10_000,
+        }),
+      })
+    }
+  }
+}
+
+/** Imports a database driver the way the app sees it (the app installs the drivers). */
+async function importDriver<Module>(appFolder: string, name: string): Promise<{ default: Module }> {
+  const load = async (specifier: string) => {
+    const module = (await import(specifier)) as { default?: Module }
+    return { default: (module.default ?? module) as Module }
+  }
+  try {
+    const require = createRequire(join(appFolder, 'package.json'))
+    return await load(pathToFileURL(require.resolve(name)).href)
+  } catch {
+    try {
+      return await load(name)
+    } catch {
+      throw new DatabaseError(
+        `The database driver '${name}' is not installed. Run \`pnpm add ${name}\` (or \`npm install ${name}\`).`,
+      )
+    }
+  }
+}
+
+/** Wraps the dialect's driver, so a failed connection gives a clear message. */
+function withClearErrors(dialect: Dialect, settings: ConnectionSettings): Dialect {
+  return {
+    createAdapter: () => dialect.createAdapter(),
+    createIntrospector: (db) => dialect.createIntrospector(db),
+    createQueryCompiler: () => dialect.createQueryCompiler(),
+    createDriver: () => {
+      const driver = dialect.createDriver()
+      return new Proxy(driver, {
+        get(target, property, receiver) {
+          const value = Reflect.get(target, property, receiver)
+          if (property !== 'acquireConnection' && property !== 'init') {
+            return typeof value === 'function' ? value.bind(target) : value
+          }
+          return async (...args: unknown[]) => {
+            try {
+              return await (value as (...args: unknown[]) => Promise<unknown>).apply(target, args)
+            } catch (error) {
+              throw connectionError(error, settings)
+            }
+          }
+        },
+      }) as Driver
+    },
+  }
+}
+
+/** Turns a driver's connection error into a message that says what to check in `.env`. */
+export function connectionError(error: unknown, settings: ConnectionSettings): unknown {
+  if (error instanceof DatabaseError) return error
+  const codes = errorCodes(error)
+  const has = (...wanted: string[]) => wanted.some((code) => codes.includes(code))
+  const title = driverTitle(settings.driver)
+
+  if (settings.driver === 'sqlite') {
+    if (has('SQLITE_CANTOPEN')) return missingDatabase(settings)
+    return error
+  }
+  if (has('3D000', 'ER_BAD_DB_ERROR')) return missingDatabase(settings)
+
+  const where = `the ${title} database ${describeLocation(settings)}`
+  const keys = (...names: string[]) =>
+    settings.fromUrl ? 'DATABASE_URL' : ['DB_CONNECTION', ...names].join(', ')
+  let reason: string
+  let advice: string
+  if (has('ECONNREFUSED')) {
+    reason = 'nothing answers there (connection refused)'
+    advice = `Is the ${title} server running? Check ${keys('DB_HOST', 'DB_PORT')} in .env.`
+  } else if (has('ENOTFOUND', 'EAI_AGAIN')) {
+    reason = `the host '${settings.host}' was not found`
+    advice = `Check ${keys('DB_HOST')} in .env.`
+  } else if (
+    has('ETIMEDOUT', 'EHOSTUNREACH', 'ENETUNREACH') ||
+    /timeout/i.test(String((error as Error)?.message))
+  ) {
+    reason = 'the server did not answer in time'
+    advice = `Is the ${title} server running and reachable? Check ${keys('DB_HOST', 'DB_PORT')} in .env.`
+  } else if (has('28P01', '28000', 'ER_ACCESS_DENIED_ERROR', 'ER_DBACCESS_DENIED_ERROR')) {
+    reason = `the server refused the user '${settings.username}'`
+    advice = `Check ${keys('DB_USERNAME', 'DB_PASSWORD')} in .env.`
+  } else {
+    return error
+  }
+  return new DatabaseConnectionError(`Marg cannot connect to ${where}: ${reason}.\n${advice}`, {
+    cause: error,
+  })
+}
+
+function missingDatabase(settings: ConnectionSettings) {
+  const what =
+    settings.driver === 'sqlite'
+      ? `The SQLite database file ${settings.fileName}`
+      : `The ${driverTitle(settings.driver)} database ${describeLocation(settings)}`
+  return new MissingDatabaseError(what)
+}
+
+/** The error codes of an error and the errors inside it (Node gives several for localhost). */
+function errorCodes(error: unknown): string[] {
+  if (typeof error !== 'object' || error === null) return []
+  const codes: string[] = []
+  const { code, errors, cause } = error as { code?: unknown; errors?: unknown; cause?: unknown }
+  if (typeof code === 'string') codes.push(code)
+  if (Array.isArray(errors)) for (const inner of errors) codes.push(...errorCodes(inner))
+  if (cause !== undefined && cause !== error) codes.push(...errorCodes(cause))
+  return codes
+}

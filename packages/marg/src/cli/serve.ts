@@ -4,6 +4,7 @@ import { createRequire } from 'node:module'
 import { dirname, join } from 'node:path'
 import { createInterface } from 'node:readline'
 import { stripVTControlCharacters } from 'node:util'
+import { databaseChangedFile } from './database-changed.js'
 
 /** The folder the TypeScript compiler writes to (`outDir` in the app's tsconfig.json). */
 export const outputFolder = 'dist'
@@ -53,9 +54,20 @@ export async function serve(appFolder: string) {
     }
   })
 
+  // database/types.ts follows the database: Marg runs `db:types` now, after migrations ran (from
+  // any terminal: `marg migrate` touches a file that is watched here) and after .env changed
+  // (another database). A changed types.ts makes the compiler run again, which restarts the app.
+  const databaseTypes = new DatabaseTypes(appFolder)
+  databaseTypes.run()
+  const changedFile = databaseChangedFile(appFolder)
+  watchFile(changedFile, { interval: 500 }, (now, before) => {
+    if (now.mtimeMs !== before.mtimeMs && now.mtimeMs !== 0) databaseTypes.run()
+  })
+
   // The compiler does not watch .env, so Marg does (like `artisan serve`): a change restarts the app.
   const envFile = join(appFolder, '.env')
   watchFile(envFile, { interval: 500 }, () => {
+    databaseTypes.run()
     if (!compiled) return
     clearTimeout(restartTimer)
     restartTimer = setTimeout(() => app.restart(), 200)
@@ -67,6 +79,8 @@ export async function serve(appFolder: string) {
       if (stopping) return
       stopping = true
       unwatchFile(envFile)
+      unwatchFile(changedFile)
+      await databaseTypes.stop()
       clearTimeout(restartTimer)
       compiler.kill()
       await app.shutdown()
@@ -132,6 +146,46 @@ class AppProcess {
     const exited = new Promise((done) => child.once('exit', done))
     child.kill('SIGTERM')
     await exited
+  }
+}
+
+/**
+ * Runs `marg db:types` in its own process (so it reads the current .env), one run at a time. A
+ * request during a run makes one more run after it.
+ */
+class DatabaseTypes {
+  private running: ChildProcess | undefined
+  private again = false
+  private stopped = false
+
+  constructor(private readonly appFolder: string) {}
+
+  run() {
+    // Only apps with a database (config/database.ts) have types to write.
+    if (this.stopped || !existsSync(join(this.appFolder, 'config', 'database.ts'))) return
+    if (this.running !== undefined) {
+      this.again = true
+      return
+    }
+    const child = spawn(process.execPath, [join(import.meta.dirname, 'bin.js'), 'db:types'], {
+      cwd: this.appFolder,
+      stdio: 'inherit',
+    })
+    this.running = child
+    child.once('exit', () => {
+      this.running = undefined
+      if (this.again) {
+        this.again = false
+        this.run()
+      }
+    })
+  }
+
+  async stop() {
+    this.stopped = true
+    const child = this.running
+    if (child === undefined || child.exitCode !== null) return
+    await new Promise((done) => child.once('exit', done))
   }
 }
 
