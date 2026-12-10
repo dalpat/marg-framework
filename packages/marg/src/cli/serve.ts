@@ -6,7 +6,7 @@ import { createInterface } from 'node:readline'
 import { stripVTControlCharacters } from 'node:util'
 
 /** The folder the TypeScript compiler writes to (`outDir` in the app's tsconfig.json). */
-const outputFolder = 'dist'
+export const outputFolder = 'dist'
 
 /** TypeScript prints these lines when a compile in watch mode starts and when it is done. */
 const compileStarted = /Starting (incremental )?compilation/
@@ -136,7 +136,7 @@ class AppProcess {
 }
 
 /** The app's own TypeScript compiler (from its node_modules), so its version is the app's choice. */
-function findTypeScriptCompiler(appFolder: string) {
+export function findTypeScriptCompiler(appFolder: string) {
   const require = createRequire(join(appFolder, 'package.json'))
   let packageJsonFile: string
   try {

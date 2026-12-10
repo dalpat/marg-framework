@@ -183,18 +183,19 @@ const userId = Auth.id()
 constructor(private cache: CacheManager) {}
 ```
 
-**A class with constructor parameters needs Nest's `@Injectable()`.** TypeScript only records constructor parameter types on decorated classes, so Nest can't inject without it. (Laravel PHP needs nothing, because PHP keeps types at runtime. Laravel Rust needs `Inject<T>` plus registration, and Laravel Go wires services by hand.)
+**No `@Injectable()` needed** (decided 2026-12-10). A plain class with constructor parameters just works, like in Laravel PHP:
 
 ```ts
-@Injectable()
 export class PostController {
   constructor(private posts: PostService) {}
 }
 ```
 
-**Extending `Controller` is optional** (decided 2026-12-10). A controller is a plain class, as in Nest. `marg/http` still has an empty `Controller` base class, like Laravel's, for people who want it.
-
-Marg checks this at start-up. A class with constructor parameters and no decorator stops the app with a clear message ("PostController … needs @Injectable()"), instead of silently getting `undefined`. A `resolve(Class)` helper (like Laravel's `resolve()`) may come later.
+- **Why Marg must help:** TypeScript removes types when it compiles, and only keeps a note of constructor types (`design:paramtypes`) on decorated classes. Nest needs that note to inject.
+- **What Marg does:** it reads the constructor types from the TypeScript source and writes that note itself, before Nest starts. `marg serve` and tests read the source; `marg build` saves the result to a list, so production needs no parser. Tested in `spikes/auto-inject/`: 1,000 files in about 0.2 s.
+- **Auto-registered:** app classes that a controller or service needs are registered in Nest automatically. No module file, no `providers` list (like Laravel Rust: "Laravel finds these services on its own").
+- **Clear errors:** a parameter Marg can't inject (an interface, no type, `Foo | null`) stops start-up with a message that names the class and the parameter.
+- **The Nest way still works:** `@Injectable()`, `@Inject(TOKEN)` and Nest modules keep working. A class that already has a decorator keeps its own notes.
 
 ---
 
@@ -635,7 +636,7 @@ docs/                   framework docs (shipped inside the package too)
 ### Decided (moved from open questions)
 
 - Config (2026-12-09): **one file per topic**, **`env` argument with typed readers** (no global `env()`), **`Config.app.name`** to read, **start-up validation** listing every problem, **no cache step** (section 8).
-- Constructor injection (2026-12-09): **Nest's `@Injectable()`** on classes with constructor parameters, plus a **start-up check** with a clear error when it is missing (section 7).
+- Constructor injection (2026-12-10): **no `@Injectable()` needed**. Marg reads constructor types from source and registers needed app classes automatically; clear errors for what can't be injected (section 7).
 - Step 2 choices (2026-12-09): **Express** under Nest; route files reach Nest by **applying Nest decorators at startup**; `marg serve` uses **TS 7 compiler watch + Node restart** (Node's type stripping can't handle decorators or Nest's injection data); the **starter ships inside the `marg` package**.
 - Name: **Marg** (Hindi for "the path, the way"). CLI `marg`.
 - Packaging: **one npm package, `marg`**, like Laravel ships one package in PHP, Rust and Go. Parts are imported as `marg/<part>` (section 17).

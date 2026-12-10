@@ -7,6 +7,7 @@ NestJS app underneath (HTTP engine: Express).
 
 ```bash
 marg serve              # run the app (backend only); it restarts when a file changes
+marg build              # compile to dist/ for production
 pnpm install            # install packages
 pnpm exec tsc --noEmit  # type check
 ```
@@ -22,6 +23,7 @@ config/index.ts             lists every config file, so `Config` is typed
 routes/api.ts               API routes; every path here starts with /api
 routes/web.ts               (optional) routes with no prefix
 src/http/controllers/       controllers, one class per file, named like PostController
+src/services/               services (plain classes), named like PostService
 ```
 
 ## Add an endpoint
@@ -45,6 +47,41 @@ src/http/controllers/       controllers, one class per file, named like PostCont
    ```
 
 That is all: there is no Nest module to edit. Marg finds the controller and builds the module.
+
+## Services and constructor injection
+
+A service is a plain class. Put what a class needs in its constructor, and Marg gives it to you:
+
+```ts
+// src/services/PostService.ts
+export class PostService {
+  all() {
+    return []
+  }
+}
+
+// src/http/controllers/PostController.ts
+import type { PostService } from '../../services/PostService.js'
+
+export class PostController {
+  constructor(private posts: PostService) {}
+
+  index() {
+    return { posts: this.posts.all() }
+  }
+}
+```
+
+- No `@Injectable()`, no Nest module and no `providers` list. Marg reads the constructor types
+  from the source and registers the classes a controller needs (and what those need).
+- `import type` works, and so do default exports and classes from packages (like Nest's `ModuleRef`).
+- Export each class you inject (`export class`).
+- Only classes can be injected. These stop the app at start-up with a message that names the file,
+  class and parameter: an interface or a type alias, a parameter with no type, a union like
+  `Clock | null`, a class that is not exported. For an interface or a value, use Nest's
+  `@Inject(TOKEN)` on the parameter and provide the token in a Nest module.
+- A class that a Nest module in `bootstrap/app.ts` exports comes from that module; Marg does not
+  register a second one.
 
 ## Config
 
@@ -89,8 +126,7 @@ Values come from `.env` (copy `.env.example`). Real environment variables win ov
 - What a controller method returns is sent as JSON.
 - Imports between app files use relative paths ending in `.js` (ESM), for example
   `'../src/http/controllers/PostController.js'`.
-- Constructor injection: a class with constructor parameters needs a class decorator, so that
-  TypeScript records the parameter types. Use Nest's `@Injectable()` from `@nestjs/common`.
-  If it is missing, Marg stops at start-up and names the class.
+- Constructor injection needs no decorator: a plain class with constructor parameters just works
+  (see "Services and constructor injection").
 - The Nest way always works too: Nest modules (in `imports` in `bootstrap/app.ts`), guards, pipes,
   interceptors and decorators.

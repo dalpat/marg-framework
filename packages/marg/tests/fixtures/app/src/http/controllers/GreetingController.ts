@@ -1,8 +1,11 @@
 import { Injectable, Param } from '@nestjs/common'
 import { Controller } from 'marg/http'
-import { GreetingService } from '../../greetings/GreetingService.js'
+import type { GreetingService } from '../../greetings/GreetingService.js'
 
-/** Uses constructor injection. The class decorator makes TypeScript record the parameter types. */
+/**
+ * The Nest way still works: with @Injectable(), TypeScript records the constructor types itself.
+ * With `import type` it records `Object`, and Marg fills in the class.
+ */
 @Injectable()
 export class GreetingController extends Controller {
   constructor(private readonly greetings: GreetingService) {

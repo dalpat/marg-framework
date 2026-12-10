@@ -1,0 +1,40 @@
+import { spawnSync } from 'node:child_process'
+import { existsSync, rmSync } from 'node:fs'
+import { join, relative } from 'node:path'
+import { findTypeScriptCompiler, outputFolder } from './serve.js'
+
+/**
+ * `marg build`: compiles the app to `dist/` with its TypeScript compiler, then saves the
+ * constructor types of its classes in `dist/bootstrap/cache/injection.json`. Production starts
+ * from that list and never reads (or parses) the source.
+ */
+export async function build(appFolder: string, log: (line: string) => void = console.log) {
+  if (!existsSync(join(appFolder, 'bootstrap', 'app.ts'))) {
+    throw new Error('Run `marg build` inside a Marg app (a folder with bootstrap/app.ts).')
+  }
+  const typescriptCompiler = findTypeScriptCompiler(appFolder)
+
+  // Start clean, so files deleted from src/ do not live on in dist/.
+  rmSync(join(appFolder, outputFolder), { recursive: true, force: true })
+  const compile = spawnSync(
+    process.execPath,
+    [
+      typescriptCompiler,
+      '--project',
+      'tsconfig.json',
+      ...(process.stdout.isTTY ? ['--pretty'] : []),
+    ],
+    { cwd: appFolder, stdio: 'inherit' },
+  )
+  if (compile.status !== 0) {
+    throw new Error('The TypeScript compiler found errors. Fix them and run `marg build` again.')
+  }
+
+  // Loaded here, so the parser is only loaded when it is needed.
+  const { saveInjectionList } = await import('../core/read-source.js')
+  const listFile = saveInjectionList({
+    directory: join(appFolder, outputFolder),
+    extension: '.js',
+  })
+  log(`Built the app in ${outputFolder}/. Constructor types: ${relative(appFolder, listFile)}`)
+}

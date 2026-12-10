@@ -7,11 +7,5 @@
     "formatter": { "quoteStyle": "single", "semicolons": "asNeeded" },
     "parser": { "unsafeParameterDecoratorsEnabled": true }
   },
-  "linter": { "rules": { "preset": "recommended" } },
-  "overrides": [
-    {
-      "includes": ["starter/**", "packages/marg/tests/fixtures/**"],
-      "linter": { "rules": { "style": { "useImportType": "off" } } }
-    }
-  ]
+  "linter": { "rules": { "preset": "recommended" } }
 }

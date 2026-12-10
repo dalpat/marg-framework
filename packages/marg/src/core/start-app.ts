@@ -3,7 +3,7 @@ import { existsSync } from 'node:fs'
 import type { AddressInfo } from 'node:net'
 import { dirname, extname, join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { type INestApplication, Module } from '@nestjs/common'
+import { type INestApplication, Module, type Provider } from '@nestjs/common'
 import { ConfigModule } from '@nestjs/config'
 import { NestFactory } from '@nestjs/core'
 import { ExpressAdapter } from '@nestjs/platform-express'
@@ -12,7 +12,7 @@ import { isMargApp, type MargApp } from './app.js'
 import { type LoadedConfig, loadConfig, loadedConfigToken } from './config.js'
 import { type AppCode, findControllers, loadRoutes } from './discovery.js'
 import { startFacadeRoot, stopFacadeRoot } from './facade.js'
-import { assertInjectable } from './injection-check.js'
+import { prepareInjection } from './injection.js'
 import { applyRoutesToControllers, makeNestController } from './nest-routes.js'
 
 export interface StartOptions {
@@ -59,11 +59,13 @@ export async function startApp(
       ...routes.map((route) => route.controller),
       ...(await findControllers(code)),
     ])
-    assertInjectable(controllers)
     for (const controller of controllers) makeNestController(controller)
+    // Plain classes need no @Injectable(): Marg tells Nest their constructor types, and registers
+    // the app classes the controllers need.
+    const providers = await prepareInjection(code, app.options.imports ?? [], controllers)
 
     const nest = await NestFactory.create(
-      generatedAppModule(app, controllers, config),
+      generatedAppModule(app, controllers, providers, config),
       new ExpressAdapter(),
       {
         abortOnError: false,
@@ -96,6 +98,7 @@ export async function startApp(
 function generatedAppModule(
   app: MargApp,
   controllers: readonly ControllerClass[],
+  providers: readonly Provider[],
   config: LoadedConfig,
 ) {
   class GeneratedAppModule {}
@@ -106,6 +109,7 @@ function generatedAppModule(
       ...(app.options.imports ?? []),
     ],
     controllers: [...controllers],
+    providers: [...providers],
   })(GeneratedAppModule)
   return GeneratedAppModule
 }

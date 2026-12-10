@@ -1,4 +1,5 @@
 /** marg/cli: The marg command: new, dev, serve, start, build, make:*, migrate. */
+import { build } from './build.js'
 import { margVersion } from './marg-package.js'
 import { createNewApp } from './new-app.js'
 import { serve } from './serve.js'
@@ -8,6 +9,7 @@ const help = `Marg ${margVersion()}
 Usage:
   marg new <name> [--git] [--no-install]   create a new app in the folder <name>
   marg serve                               run the app (backend only), restart on changes
+  marg build                               compile the app to dist/ for production
 
 Options for new:
   --git          create a git repo with a first commit
@@ -35,6 +37,9 @@ export async function main(args: readonly string[]): Promise<number> {
       }
       case 'serve':
         await serve(process.cwd())
+        return 0
+      case 'build':
+        await build(process.cwd())
         return 0
       case '--version':
       case '-v':
