@@ -19,6 +19,11 @@ export type KnownTable<T extends string> = [T] extends [TableName]
 
 /** Marks a model instance with its table (for the types; nothing is stored under it). */
 export const tableMark: unique symbol = Symbol('marg.table')
+/**
+ * Marks a model instance with its policy, the second type argument of `Model<'posts', PostPolicy>`
+ * (for the types; nothing is stored under it).
+ */
+export const policyMark: unique symbol = Symbol('marg.policy')
 /** Marks a relation with what it loads (for the types; nothing is stored under it). */
 export const relationMark: unique symbol = Symbol('marg.relation')
 
@@ -29,6 +34,16 @@ export interface AnyModel {
 
 /** The table of a model instance: `TableOf<Post>` is `'posts'`. */
 export type TableOf<M> = M extends { readonly [tableMark]: infer T extends TableName } ? T : never
+
+/**
+ * The policy a model names in its `extends` line: `PolicyOf<Post>` is `PostPolicy` for
+ * `class Post extends Model<'posts', PostPolicy>`, and `never` for a model without one.
+ */
+export type PolicyOf<M> = M extends { readonly [policyMark]?: infer Policy }
+  ? unknown extends Policy
+    ? never
+    : Policy
+  : never
 
 /** `author_id` → `authorId` (the same rule the models use at run time). */
 export type CamelCase<S extends string> = S extends `${infer Head}_${infer Tail}`

@@ -32,6 +32,7 @@ import {
   type KnownTable,
   type Loaded,
   type NewAttributes,
+  policyMark,
   type RelationPath,
   type TableName,
   type TableOf,
@@ -67,10 +68,13 @@ type PivotColumn<P> = [P] extends [never]
 
 /**
  * The model base. Use it as `Model<'posts'>`: the table name gives the fields their types (from
- * `database/types.ts`), so a model has no field list.
+ * `database/types.ts`), so a model has no field list. A model with a policy names it second:
+ * `Model<'posts', PostPolicy>`.
  */
-class ModelBase<T extends TableName> {
+class ModelBase<T extends TableName, Policy = never> {
   declare readonly [tableMark]: T
+  /** The model's policy, for the types only: `user.can('update', post)` checks its methods. */
+  declare readonly [policyMark]?: Policy
 
   /** The table, when it is not the plural of the class name. */
   static table: string | undefined = undefined
@@ -495,18 +499,19 @@ runtime.loadRelations = loadRelations
 /**
  * The model base: `export class Post extends Model<'posts'> {}`. The fields come from
  * `database/types.ts` (camelCase), so there is no field list. Relations are methods; queries
- * start with `Post.query()`.
+ * start with `Post.query()`. A model with a policy names it second:
+ * `export class Post extends Model<'posts', PostPolicy> {}` (Marg reads that line at start-up).
  */
-export type Model<T extends TableName> = ModelBase<T> & Attributes<T>
+export type Model<T extends TableName, Policy = never> = ModelBase<T, Policy> & Attributes<T>
 
 /**
- * The `Model` class, with the table name as its type argument. A table that is not in
- * `database/types.ts` is a type error that says to run `marg db:types`.
+ * The `Model` class, with the table name (and the policy, if any) as its type arguments. A table
+ * that is not in `database/types.ts` is a type error that says to run `marg db:types`.
  */
 export interface ModelConstructor extends Omit<typeof ModelBase, 'prototype'> {
-  new <T extends string & KnownTable<T>>(
+  new <T extends string & KnownTable<T>, Policy = never>(
     attributes?: Partial<NewAttributes<T & TableName>>,
-  ): Model<T & TableName>
+  ): Model<T & TableName, Policy>
 }
 
 export const Model = ModelBase as unknown as ModelConstructor

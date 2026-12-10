@@ -6,7 +6,8 @@ import { findTypeScriptCompiler, outputFolder } from './serve.js'
 /**
  * `marg build`: checks that `database/types.ts` matches the migrations (like a lock file check),
  * compiles the app to `dist/` with its TypeScript compiler, then saves the constructor types of
- * its classes in `dist/bootstrap/cache/injection.json`. Production starts from that list and
+ * its classes (and the method parameter types Marg uses: request classes, optional policy users;
+ * and the policy each model names in its extends line) in `dist/bootstrap/cache/injection.json`. Production starts from that list and
  * never reads (or parses) the source.
  */
 export async function build(appFolder: string, log: (line: string) => void = console.log) {
@@ -44,5 +45,7 @@ export async function build(appFolder: string, log: (line: string) => void = con
     directory: join(appFolder, outputFolder),
     extension: '.js',
   })
-  log(`Built the app in ${outputFolder}/. Constructor types: ${relative(appFolder, listFile)}`)
+  log(
+    `Built the app in ${outputFolder}/. Parameter types (injection, request classes): ${relative(appFolder, listFile)}`,
+  )
 }

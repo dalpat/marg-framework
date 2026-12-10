@@ -315,6 +315,19 @@ for (const database of testDatabases()) {
         lastPage: 3,
         from: 3,
         to: 4,
+        // Outside a request the links have no host.
+        path: '/',
+        firstPageUrl: '/?page=1',
+        lastPageUrl: '/?page=3',
+        nextPageUrl: '/?page=3',
+        prevPageUrl: '/?page=1',
+        links: [
+          { url: '/?page=1', label: '« Previous', page: 1, active: false },
+          { url: '/?page=1', label: '1', page: 1, active: false },
+          { url: '/?page=2', label: '2', page: 2, active: true },
+          { url: '/?page=3', label: '3', page: 3, active: false },
+          { url: '/?page=3', label: 'Next »', page: 3, active: false },
+        ],
       })
       const empty = await Post.query().where('votes', 99).paginate()
       expect(empty.toJSON()).toEqual({
@@ -325,6 +338,16 @@ for (const database of testDatabases()) {
         lastPage: 1,
         from: null,
         to: null,
+        path: '/',
+        firstPageUrl: '/?page=1',
+        lastPageUrl: '/?page=1',
+        nextPageUrl: null,
+        prevPageUrl: null,
+        links: [
+          { url: null, label: '« Previous', page: null, active: false },
+          { url: '/?page=1', label: '1', page: 1, active: true },
+          { url: null, label: 'Next »', page: null, active: false },
+        ],
       })
     })
 

@@ -29,6 +29,8 @@ beforeEach(() => {
     vi.stubEnv(name, '')
   }
   vi.stubEnv('APP_ENV', 'local')
+  // The starter has sessions (config/session.ts), which need a key; `marg new` writes one to .env.
+  vi.stubEnv('APP_KEY', 'base64:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=')
 })
 
 afterEach(() => {

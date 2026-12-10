@@ -30,6 +30,7 @@ export type {
   KnownTable,
   Loaded,
   NewAttributes,
+  PolicyOf,
   RelationName,
   RelationPath,
   TableName,

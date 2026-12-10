@@ -47,10 +47,6 @@
     "./testing": {
       "types": "./dist/testing/index.d.ts",
       "default": "./dist/testing/index.js"
-    },
-    "./client": {
-      "types": "./dist/client/index.d.ts",
-      "default": "./dist/client/index.js"
     }
   },
   "files": [
@@ -78,6 +74,7 @@
     "node": ">=24"
   },
   "peerDependencies": {
+    "@faker-js/faker": "10.6.0",
     "@nestjs/common": "12.6.3",
     "@nestjs/config": "12.1.1",
     "@nestjs/core": "12.6.3",
@@ -86,10 +83,10 @@
     "mysql2": "3.26.3",
     "pg": "8.23.1",
     "reflect-metadata": "0.2.2",
-    "rxjs": "7.8.2",
-    "@faker-js/faker": "10.6.0"
+    "rxjs": "7.8.2"
   },
   "dependencies": {
+    "@node-rs/bcrypt": "2.0.0",
     "kysely": "0.29.9",
     "oxc-parser": "0.162.0"
   },

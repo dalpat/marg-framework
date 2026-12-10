@@ -96,7 +96,7 @@ test('a controller returns models and paginators as JSON (camelCase); findOrFail
   expect(await databaseSeed({ appFolder, log: () => {} })).toBe(0)
   const app = await startApp(join(appFolder, 'bootstrap/app.ts'), { port: 0, logs: false })
   try {
-    const page = await fetch(`${app.url}/api/posts?page=2`)
+    const page = await fetch(`${app.url}/api/posts?sort=new&page=2`)
     expect(page.status).toBe(200)
     const body = (await page.json()) as {
       data: { id: number; published: unknown; publishedAt: unknown; author: object }[]
@@ -109,7 +109,14 @@ test('a controller returns models and paginators as JSON (camelCase); findOrFail
       'lastPage',
       'from',
       'to',
+      'path',
+      'firstPageUrl',
+      'lastPageUrl',
+      'nextPageUrl',
+      'prevPageUrl',
+      'links',
     ])
+    // Page URLs are full URLs, and keep the other query values (`sort`).
     expect(body).toMatchObject({
       currentPage: 2,
       perPage: 2,
@@ -117,6 +124,22 @@ test('a controller returns models and paginators as JSON (camelCase); findOrFail
       lastPage: 2,
       from: 3,
       to: 3,
+      path: `${app.url}/api/posts`,
+      firstPageUrl: `${app.url}/api/posts?sort=new&page=1`,
+      lastPageUrl: `${app.url}/api/posts?sort=new&page=2`,
+      nextPageUrl: null,
+      prevPageUrl: `${app.url}/api/posts?sort=new&page=1`,
+      links: [
+        {
+          url: `${app.url}/api/posts?sort=new&page=1`,
+          label: '« Previous',
+          page: 1,
+          active: false,
+        },
+        { url: `${app.url}/api/posts?sort=new&page=1`, label: '1', page: 1, active: false },
+        { url: `${app.url}/api/posts?sort=new&page=2`, label: '2', page: 2, active: true },
+        { url: null, label: 'Next »', page: null, active: false },
+      ],
     })
     const post = body.data[0] as (typeof body.data)[number]
     expect(Object.keys(post)).toEqual([

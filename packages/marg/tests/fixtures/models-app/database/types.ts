@@ -52,6 +52,16 @@ export interface ProfilesTable {
   bio: string
 }
 
+export interface RoleUserTable {
+  role_id: number
+  user_id: number
+}
+
+export interface RolesTable {
+  id: Generated<number>
+  name: string
+}
+
 export interface TagsTable {
   id: Generated<number>
   name: string
@@ -74,6 +84,8 @@ export interface DB {
   post_tag: PostTagTable
   posts: PostsTable
   profiles: ProfilesTable
+  role_user: RoleUserTable
+  roles: RolesTable
   tags: TagsTable
   users: UsersTable
 }

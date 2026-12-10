@@ -62,7 +62,10 @@ export type ConfigFilesIn<Exports> = {
     : never]: Exports[Name] extends ConfigFile<infer Values> ? Values : never
 }
 
-/** The `app` section Marg itself uses. An app's `config/app.ts` may add more. */
+/**
+ * The sections Marg itself uses, with defaults from `.env`. An app's config file of the same name
+ * (`config/app.ts`) may set these keys and add more.
+ */
 export interface FrameworkConfig {
   app: {
     /** `APP_NAME`, default `'Marg'`. */
@@ -73,6 +76,22 @@ export interface FrameworkConfig {
     debug: boolean
     /** `PORT`, default `3000`. */
     port: number
+    /**
+     * `APP_KEY`: the secret that signs cookies (`base64:…`, made by `marg key:generate`). Sessions
+     * need it.
+     */
+    key: string | undefined
+  }
+  hashing: {
+    /** `BCRYPT_ROUNDS`, default `12`: the bcrypt cost of new password hashes. */
+    rounds: number
+  }
+  cache: {
+    /**
+     * `CACHE_LIMITER`, default `'database'`: where `RateLimiter` counts (`database`: the `cache`
+     * table; `memory`: this process only, for tests).
+     */
+    limiter: string
   }
 }
 
@@ -129,12 +148,25 @@ export class ConfigError extends Error {
   }
 }
 
-/** Marg's defaults for the `app` section, used for each key the app does not set itself. */
-const appDefaults: { [Key in keyof FrameworkConfig['app']]: (env: Env) => unknown } = {
-  name: (env) => env.string('APP_NAME', 'Marg'),
-  env: (env) => env.string('APP_ENV', 'production'),
-  debug: (env) => env.boolean('APP_DEBUG', false),
-  port: (env) => env.integer('PORT', 3000),
+/** Marg's defaults for its own sections, used for each key the app does not set itself. */
+const frameworkDefaults: {
+  [Section in keyof FrameworkConfig]: {
+    [Key in keyof FrameworkConfig[Section]]-?: (env: Env) => unknown
+  }
+} = {
+  app: {
+    name: (env) => env.string('APP_NAME', 'Marg'),
+    env: (env) => env.string('APP_ENV', 'production'),
+    debug: (env) => env.boolean('APP_DEBUG', false),
+    port: (env) => env.integer('PORT', 3000),
+    key: (env) => env.string('APP_KEY'),
+  },
+  hashing: {
+    rounds: (env) => env.integer('BCRYPT_ROUNDS', 12),
+  },
+  cache: {
+    limiter: (env) => env.string('CACHE_LIMITER', 'database'),
+  },
 }
 
 /**
@@ -169,19 +201,35 @@ export async function loadConfig(
     config[name] = values
   }
 
-  const app: Record<string, unknown> = { ...config.app }
-  for (const [key, readDefault] of Object.entries(appDefaults)) {
-    if (app[key] !== undefined) continue
-    const defaultProblems: string[] = []
-    app[key] = readDefault(createEnv(variables, defaultProblems))
-    problems.push(...defaultProblems.map((problem) => `${problem} (Marg's default for app.${key})`))
+  for (const [section, defaults] of Object.entries(frameworkDefaults)) {
+    const values: Record<string, unknown> = { ...config[section] }
+    for (const [key, readDefault] of Object.entries(defaults)) {
+      if (values[key] !== undefined) continue
+      const defaultProblems: string[] = []
+      values[key] = readDefault(createEnv(variables, defaultProblems))
+      problems.push(
+        ...defaultProblems.map((problem) => `${problem} (Marg's default for ${section}.${key})`),
+      )
+    }
+    config[section] = values
   }
-  if (!isPort(app.port)) {
+  const { app, hashing, cache } = config as Record<string, Record<string, unknown>>
+  if (!isPort(app?.port)) {
     problems.push(
-      `app.port must be an integer from 0 to 65535, got ${JSON.stringify(app.port)} (config/app.ts)`,
+      `app.port must be an integer from 0 to 65535, got ${JSON.stringify(app?.port)} (config/app.ts)`,
     )
   }
-  config.app = app
+  const rounds = hashing?.rounds
+  if (!Number.isInteger(rounds) || (rounds as number) < 4 || (rounds as number) > 31) {
+    problems.push(
+      `hashing.rounds (BCRYPT_ROUNDS) must be an integer from 4 to 31, got ${JSON.stringify(rounds)}`,
+    )
+  }
+  if (cache?.limiter !== 'database' && cache?.limiter !== 'memory') {
+    problems.push(
+      `cache.limiter (CACHE_LIMITER) must be 'database' or 'memory', got ${JSON.stringify(cache?.limiter)}`,
+    )
+  }
 
   if (problems.length > 0) throw new ConfigError(unique(problems))
   return deepFreeze(config) as LoadedConfig

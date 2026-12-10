@@ -3,19 +3,43 @@ import { existsSync } from 'node:fs'
 import type { AddressInfo } from 'node:net'
 import { dirname, extname, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { type INestApplication, Module, type Provider } from '@nestjs/common'
+import { type INestApplication, Logger, Module, type Provider, type Type } from '@nestjs/common'
 import { ConfigModule } from '@nestjs/config'
-import { NestFactory } from '@nestjs/core'
+import { APP_GUARD, APP_INTERCEPTOR, NestFactory } from '@nestjs/core'
 import { ExpressAdapter } from '@nestjs/platform-express'
+import { appKeyProblem, keyBytes } from '../auth/app-key.js'
+import { Authorizer, authorizerToken } from '../auth/authorizer.js'
+import {
+  AuthenticateRequests,
+  type AuthRuntime,
+  authRuntimeToken,
+  type UserModelClass,
+} from '../auth/request-auth.js'
+import { readSessionSettings, Sessions } from '../auth/session.js'
+import {
+  DatabaseRateLimiterStore,
+  MemoryRateLimiterStore,
+  RateLimiterManager,
+} from '../cache/rate-limiter.js'
 import { DatabaseManager } from '../db/manager.js'
 import type { ControllerClass } from '../http/route.js'
+import { tableForClass } from '../orm/naming.js'
 import { isMargApp, type MargApp } from './app.js'
 import { appCodeToken } from './app-code.js'
 import { findAppFolder, loadEnvFile } from './app-folder.js'
-import { type LoadedConfig, loadConfig, loadedConfigToken } from './config.js'
-import { type AppCode, findControllers, loadRoutes } from './discovery.js'
+import { ConfigError, type LoadedConfig, loadConfig, loadedConfigToken } from './config.js'
+import {
+  type AppCode,
+  findControllers,
+  findPolicies,
+  findUserModel,
+  loadRoutes,
+} from './discovery.js'
+import { ExceptionHeadersInterceptor } from './exception-headers.js'
 import { startFacadeRoot, stopFacadeRoot } from './facade.js'
-import { prepareInjection } from './injection.js'
+import { applyFormRequests } from './form-requests.js'
+import { type PreparedInjection, prepareInjection } from './injection.js'
+import { loadInjectionList } from './injection-list.js'
 import { applyRoutesToControllers, makeNestController } from './nest-routes.js'
 import { trackRequests } from './request-context.js'
 
@@ -52,6 +76,7 @@ export async function startApp(
 
   // Config comes first, so `Config` works everywhere in the app, even at the top of a file.
   const config = await loadConfig(code)
+  const sessions = prepareSessions(config)
   const facades = startFacadeRoot()
   facades.bind(loadedConfigToken, config)
   facades.bind(appCodeToken, code)
@@ -72,12 +97,72 @@ export async function startApp(
       ...(await findControllers(code)),
     ])
     for (const controller of controllers) makeNestController(controller)
+
+    // What Marg reads from the source (or from the list `marg build` saved): constructor types,
+    // request classes, and the policy each model names.
+    const list = await loadInjectionList(code)
+
+    // Policies: named in the models' extends lines (`Model<'posts', PostPolicy>`), and found in
+    // src/policies. A policy no model names is never used, so Marg says so.
+    const { policies, links, unlinked } = await findPolicies(code, list)
+    for (const { file, name } of unlinked) {
+      const model = modelNameFor(name)
+      new Logger('Marg').warn(
+        `${file}: no model names ${name}, so it is never used. Name it in the extends line of ` +
+          `the model it is for: \`class ${model} extends Model<'${tableForClass(model)}', ${name}>\`.`,
+      )
+    }
+
     // Plain classes need no @Injectable(): Marg tells Nest their constructor types, and registers
-    // the app classes the controllers need.
-    const providers = await prepareInjection(code, app.options.imports ?? [], controllers)
+    // the app classes the controllers and policies need (and the policies).
+    const injection = await prepareInjection(
+      code,
+      app.options.imports ?? [],
+      controllers,
+      policies as readonly Type[],
+      list,
+    )
+    // `store(request: StorePostRequest)`: the request class comes from the parameter's type.
+    await applyFormRequests(controllers, injection)
+    const authorizer = new Authorizer(
+      app.options.authorization,
+      await guestMethods(policies as readonly Type[], injection),
+      links,
+    )
+    facades.bind(authorizerToken, authorizer)
+
+    // Login: who makes each request (a Bearer token, the session cookie, the app's own hook).
+    const authRuntime: AuthRuntime = {
+      sessions,
+      userModel: (app.options.auth?.model ?? (await findUserModel(code))) as
+        | UserModelClass
+        | undefined,
+      findUser: app.options.auth?.user,
+    }
+    facades.bind(authRuntimeToken, authRuntime)
+    facades.bind(
+      RateLimiterManager,
+      new RateLimiterManager(
+        config.cache.limiter === 'memory'
+          ? new MemoryRateLimiterStore()
+          : new DatabaseRateLimiterStore(),
+      ),
+    )
 
     const nest = await NestFactory.create(
-      generatedAppModule(app, controllers, [...providers, databaseProvider(database)], config),
+      generatedAppModule(
+        app,
+        controllers,
+        [
+          ...injection.providers,
+          databaseProvider(database),
+          // Sets `request.user` (and checks CSRF) before route guards, pipes and controllers run.
+          { provide: APP_GUARD, useValue: new AuthenticateRequests(authRuntime) },
+          // Headers of HTTP exceptions, like `Retry-After` of a 429.
+          { provide: APP_INTERCEPTOR, useValue: new ExceptionHeadersInterceptor() },
+        ],
+        config,
+      ),
       new ExpressAdapter(),
       {
         abortOnError: false,
@@ -85,6 +170,7 @@ export async function startApp(
       },
     )
     facades.useContainer(nest)
+    authorizer.useContainer(nest)
     // Marg's parts can see the request being handled (`paginate()` reads `?page=`).
     nest.use(trackRequests)
     // `config` is what `Config` gives: `config.app.port` is `Config.app.port`.
@@ -121,6 +207,27 @@ async function connectDatabase(config: LoadedConfig, appFolder: string) {
   return DatabaseManager.connect(readConnectionSettings(database, appFolder), appFolder)
 }
 
+/**
+ * The sessions, when the app has `config/session.ts`. Sessions sign their cookies with `APP_KEY`,
+ * so a missing key stops start-up with a clear message.
+ */
+function prepareSessions(config: LoadedConfig): Sessions | undefined {
+  const raw = (config as { session?: unknown }).session
+  if (raw === undefined) return undefined
+  const problems: string[] = []
+  const settings = readSessionSettings(raw, problems)
+  const keyProblem = appKeyProblem(config.app.key)
+  if (keyProblem !== undefined) problems.push(keyProblem)
+  if (settings.driver === 'database' && (config as { database?: unknown }).database === undefined) {
+    problems.push(
+      "session.driver is 'database' (SESSION_DRIVER), but the app has no config/database.ts. " +
+        'Add it, or use SESSION_DRIVER=memory.',
+    )
+  }
+  if (problems.length > 0) throw new ConfigError(problems)
+  return new Sessions(settings, keyBytes(config.app.key as string))
+}
+
 /** The database connection is a Nest provider too, so constructor injection works. */
 function databaseProvider(database: DatabaseManager | undefined): Provider {
   return { provide: DatabaseManager, useValue: database }
@@ -155,6 +262,34 @@ async function loadBootstrapFile(file: string) {
     throw new Error(`${file} must end with \`export default createApp()\` (from 'marg/core').`)
   }
   return app
+}
+
+/**
+ * The policy methods (and `before`) whose user parameter may be missing (`user: User | null`):
+ * guests are let into those, like Laravel's optional type-hint. Other methods deny guests.
+ */
+async function guestMethods(
+  policies: readonly Type[],
+  injection: Pick<PreparedInjection, 'methodParameters'>,
+) {
+  const byPolicy = new Map<unknown, Set<string>>()
+  for (const policy of policies) {
+    const names = new Set<string>()
+    for (const name of Object.getOwnPropertyNames(policy.prototype)) {
+      if (name === 'constructor') continue
+      const parameters = await injection.methodParameters(policy, name)
+      if (parameters?.[0]?.optional) names.add(name)
+    }
+    if (names.size > 0) byPolicy.set(policy, names)
+  }
+  return byPolicy
+}
+
+/** The model a policy is for, by its name: `PostPolicy` is for `Post`. */
+function modelNameFor(policyName: string) {
+  return policyName.endsWith('Policy') && policyName !== 'Policy'
+    ? policyName.slice(0, -'Policy'.length)
+    : 'Post'
 }
 
 function unique<Item>(items: readonly Item[]) {

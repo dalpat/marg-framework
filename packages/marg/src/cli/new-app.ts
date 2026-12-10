@@ -1,11 +1,44 @@
 import { spawnSync } from 'node:child_process'
-import { cpSync, existsSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
+import {
+  cpSync,
+  existsSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
 import { basename, join, relative, resolve } from 'node:path'
+import { generateAppKey } from '../auth/app-key.js'
+import { withEnvValue } from './key.js'
 import { margPackageDirectory, margVersion, runsFromMargRepo } from './marg-package.js'
 
 /** The databases `marg new --database=…` knows. */
 export const newAppDatabases = ['sqlite', 'pgsql', 'mysql', 'mariadb'] as const
 export type NewAppDatabase = (typeof newAppDatabases)[number]
+
+/**
+ * `marg new --auth=…`: `api` (the default) adds ready auth endpoints as app code, like Laravel's
+ * starter kits; `none` keeps only the core (the user model, migrations, `Auth`, sessions, tokens).
+ */
+export const newAppAuths = ['api', 'none'] as const
+export type NewAppAuth = (typeof newAppAuths)[number]
+
+/** The files of the `--auth=api` scaffold (left out with `--auth=none`). */
+export const authScaffoldFiles = [
+  'src/http/controllers/AuthController.ts',
+  'src/http/controllers/TokenController.ts',
+  'src/http/requests/CreateTokenRequest.ts',
+  'src/http/requests/LoginRequest.ts',
+  'src/http/requests/RegisterRequest.ts',
+] as const
+
+/** `routes/api.ts` without the auth scaffold's routes. */
+const routesWithoutAuth = `import { Route } from 'marg/http'
+import { HelloController } from '../src/http/controllers/HelloController.js'
+
+Route.get('/hello', [HelloController, 'index'])
+`
 
 export interface NewAppOptions {
   /** The app name, also its folder name, for example `my-app`. */
@@ -18,6 +51,8 @@ export interface NewAppOptions {
   readonly install: boolean
   /** The database the app uses (`DB_CONNECTION` in `.env`). Default: `sqlite`. */
   readonly database?: NewAppDatabase
+  /** `api` (default): the auth endpoints as app code; `none`: only the core. */
+  readonly auth?: NewAppAuth
   /** Where to print progress. */
   readonly log?: (line: string) => void
 }
@@ -50,10 +85,11 @@ export function createNewApp(options: NewAppOptions) {
     renameSync(join(appFolder, 'gitignore'), join(appFolder, '.gitignore'))
   }
   const database = options.database ?? 'sqlite'
-  for (const file of ['.env.example', '.env']) {
-    const example = readFileSync(join(appFolder, '.env.example'), 'utf8')
-    writeFileSync(join(appFolder, file), useDatabase(example, database, name))
-  }
+  const example = useDatabase(readFileSync(join(appFolder, '.env.example'), 'utf8'), database, name)
+  writeFileSync(join(appFolder, '.env.example'), example)
+  // Like `laravel new`: the app gets its own key (it signs the session cookies).
+  writeFileSync(join(appFolder, '.env'), withEnvValue(example, 'APP_KEY', generateAppKey()))
+  if ((options.auth ?? 'api') === 'none') removeAuthScaffold(appFolder)
   writeAppPackageJson(appFolder, name, margDependency(packageManager, log))
   log(`Created ${name} in ${appFolder}`)
 
@@ -75,6 +111,15 @@ export function createNewApp(options: NewAppOptions) {
   const folderToEnter = relative(options.parentFolder, appFolder) || '.'
   log(`\nDone. Next:\n  cd ${folderToEnter}\n  marg serve`)
   return appFolder
+}
+
+/** `--auth=none`: removes the auth endpoints (controllers, request classes, routes). */
+function removeAuthScaffold(appFolder: string) {
+  for (const file of authScaffoldFiles) rmSync(join(appFolder, file), { force: true })
+  const requests = join(appFolder, 'src/http/requests')
+  if (existsSync(requests) && readdirSync(requests).length === 0)
+    rmSync(requests, { recursive: true })
+  writeFileSync(join(appFolder, 'routes/api.ts'), routesWithoutAuth)
 }
 
 /**

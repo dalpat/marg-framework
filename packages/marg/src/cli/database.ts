@@ -368,6 +368,23 @@ declare module 'marg/orm' {
 `
 }
 
+/**
+ * `marg auth:prune-tokens [--hours=24]`: deletes API tokens that expired more than `hours` ago
+ * (like Sanctum's `sanctum:prune-expired`).
+ */
+export async function pruneTokens(
+  options: DatabaseCommandOptions & { readonly hours?: number },
+): Promise<number> {
+  const { log, app } = await prepare(options, 'auth:prune-tokens')
+  const hours = options.hours ?? 24
+  return withDatabase(app, options, { offerToCreate: false }, async () => {
+    const { pruneExpiredTokens } = await import('../auth/personal-access-token.js')
+    const count = await pruneExpiredTokens(hours)
+    log(`Deleted ${count} API token(s) that expired more than ${hours} hours ago.`)
+    return 0
+  })
+}
+
 // ----- Shared steps -----
 
 async function prepare(options: DatabaseCommandOptions, command: string) {

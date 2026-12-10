@@ -1,8 +1,8 @@
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { afterEach, expect, test } from 'vitest'
-import { createNewApp } from '../src/cli/new-app.js'
+import { authScaffoldFiles, createNewApp } from '../src/cli/new-app.js'
 
 let parentFolder: string | undefined
 
@@ -112,4 +112,77 @@ test('marg new --database=mysql uses port 3306', () => {
 
   const env = readFileSync(join(appFolder, '.env'), 'utf8')
   expect(env).toContain('DB_CONNECTION=mysql\nDB_HOST=127.0.0.1\nDB_PORT=3306\nDB_DATABASE=shop')
+})
+
+test('marg new gives the app its own APP_KEY in .env (not in .env.example)', () => {
+  const parent = makeParentFolder()
+  const first = createNewApp({
+    name: 'one',
+    parentFolder: parent,
+    git: false,
+    install: false,
+    log: () => {},
+  })
+  const second = createNewApp({
+    name: 'two',
+    parentFolder: parent,
+    git: false,
+    install: false,
+    log: () => {},
+  })
+  const keyOf = (folder: string) =>
+    /^APP_KEY=(.*)$/m.exec(readFileSync(join(folder, '.env'), 'utf8'))?.[1]
+  expect(keyOf(first)).toMatch(/^base64:\S{44}$/)
+  expect(keyOf(second)).not.toBe(keyOf(first))
+  expect(readFileSync(join(first, '.env.example'), 'utf8')).toContain('\nAPP_KEY=\n')
+})
+
+test('marg new (--auth=api, the default) adds the auth endpoints as app code', () => {
+  const appFolder = createNewApp({
+    name: 'api-app',
+    parentFolder: makeParentFolder(),
+    git: false,
+    install: false,
+    log: () => {},
+  })
+  for (const file of [
+    ...authScaffoldFiles,
+    'config/session.ts',
+    'database/migrations/0001_01_01_000001_create_cache_table.ts',
+    'database/migrations/0001_01_01_000002_create_personal_access_tokens_table.ts',
+  ]) {
+    expect(existsSync(join(appFolder, file)), file).toBe(true)
+  }
+  const routes = readFileSync(join(appFolder, 'routes/api.ts'), 'utf8')
+  expect(routes).toContain("Route.post('/login', [AuthController, 'login'])")
+  expect(routes).toContain("Route.group({ middleware: ['auth'] }, () => {")
+})
+
+test('marg new --auth=none keeps the core (user model, migrations, sessions), not the endpoints', () => {
+  const appFolder = createNewApp({
+    name: 'core-app',
+    parentFolder: makeParentFolder(),
+    git: false,
+    install: false,
+    auth: 'none',
+    log: () => {},
+  })
+  for (const file of authScaffoldFiles) expect(existsSync(join(appFolder, file)), file).toBe(false)
+  expect(existsSync(join(appFolder, 'src/http/requests'))).toBe(false)
+  expect(readdirSync(join(appFolder, 'src/http/controllers'))).toEqual(['HelloController.ts'])
+  expect(
+    readFileSync(join(appFolder, 'routes/api.ts'), 'utf8'),
+  ).toBe(`import { Route } from 'marg/http'
+import { HelloController } from '../src/http/controllers/HelloController.js'
+
+Route.get('/hello', [HelloController, 'index'])
+`)
+  for (const file of [
+    'src/models/User.ts',
+    'config/session.ts',
+    'database/migrations/0001_01_01_000000_create_users_table.ts',
+    'database/migrations/0001_01_01_000002_create_personal_access_tokens_table.ts',
+  ]) {
+    expect(existsSync(join(appFolder, file)), file).toBe(true)
+  }
 })

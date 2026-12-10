@@ -180,3 +180,34 @@ test('foreignId().constrained() guesses the table like Laravel', () => {
   expect(plural('blog_post')).toBe('blog_posts')
   expect(plural('person')).toBe('people')
 })
+
+test('.primary(): a primary key that is not table.id() (like the sessions table), only in create', async () => {
+  for (const [family, expected] of [
+    [
+      'pgsql',
+      'create table "sessions" ("id" varchar(255) not null primary key, "last_activity" integer not null)',
+    ],
+    [
+      'mysql',
+      'create table `sessions` (`id` varchar(255) not null primary key, `last_activity` int not null)',
+    ],
+    [
+      'sqlite',
+      'create table "sessions" ("id" varchar not null primary key, "last_activity" integer not null)',
+    ],
+  ] as const) {
+    const { schema, statements } = recordingSchema(family)
+    await schema.create('sessions', (table) => {
+      table.string('id').primary()
+      table.integer('last_activity')
+    })
+    expect(statements, family).toEqual([expected])
+    await expect(
+      schema.table('sessions', (table) => {
+        table.string('token').primary()
+      }),
+    ).rejects.toThrow(
+      "The column 'token' can only be the primary key when the table is created: use .primary() in schema.create('sessions', …).",
+    )
+  }
+})

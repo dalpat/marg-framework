@@ -1,7 +1,8 @@
 /**
  * Reads constructor parameter types from the app's TypeScript source, so Nest can inject into
- * plain classes. Only `marg serve`, tests and `marg build` load this file (and the parser).
- * Production starts from the list that `marg build` saved.
+ * plain classes, and the policy each model names in its `extends` line. Only `marg serve`, tests
+ * and `marg build` load this file (and the parser). Production starts from the list that
+ * `marg build` saved.
  */
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
@@ -19,7 +20,10 @@ import {
   type InjectionList,
   injectionListFile,
   injectionListVersion,
+  type MethodParameterRecord,
+  type MethodRecord,
   type ParameterRecord,
+  type PolicyLinkRecord,
 } from './injection-list.js'
 
 /** Reads the list from the app's source. `code` is the code that runs (`.ts` source, or `dist/`). */
@@ -159,10 +163,22 @@ class SourceReader {
 
   readList(): InjectionList {
     const classes: ClassRecord[] = []
+    const methods: MethodRecord[] = []
+    const policies: PolicyLinkRecord[] = []
     for (const file of sourceFiles(join(this.source.directory, 'src'))) {
       const parsed = this.parse(file)
       if (parsed === undefined) continue
       for (const [exportName, { className, declaration }] of exportedClasses(parsed)) {
+        const policy = this.readPolicyLink(parsed, declaration)
+        if (policy !== undefined) {
+          policies.push({ file: this.relative(file), className, exportName, policy })
+        }
+        for (const { method, params } of classMethods(declaration)) {
+          const parameters = params.map((parameter) => this.readMethodParameter(parsed, parameter))
+          if (parameters.some((parameter) => parameter.optional || parameter.type)) {
+            methods.push({ file: this.relative(file), className, exportName, method, parameters })
+          }
+        }
         const parameters = constructorParameters(declaration)
         if (parameters === undefined || parameters.length === 0) continue
         classes.push({
@@ -173,7 +189,81 @@ class SourceReader {
         })
       }
     }
-    return { version: injectionListVersion, classes }
+    return { version: injectionListVersion, classes, methods, policies }
+  }
+
+  /**
+   * The policy a class names as the second type argument of its `extends` line:
+   * `class Post extends Model<'posts', PostPolicy>`. `undefined` when there is none (or it is the
+   * class's own type parameter, as in a generic base class).
+   */
+  private readPolicyLink(
+    file: ParsedFile,
+    declaration: Class,
+  ): PolicyLinkRecord['policy'] | undefined {
+    let type = declaration.superTypeArguments?.params[1]
+    if (declaration.superClass === null || type === undefined) return undefined
+    while (type.type === 'TSParenthesizedType') type = type.typeAnnotation
+    if (type.type !== 'TSTypeReference') return undefined
+    const typeName = type.typeName
+    if (
+      typeName.type === 'Identifier' &&
+      declaration.typeParameters?.params.some((parameter) => parameter.name.name === typeName.name)
+    ) {
+      return undefined
+    }
+    const target = this.resolveTypeName(file, typeName)
+    switch (target.kind) {
+      case 'class':
+        return { file: this.relative(target.file), exportName: target.exportName }
+      case 'package':
+        return { package: target.package, exportName: target.exportName }
+      case 'not-a-class':
+        return {
+          problem: `\`${typeNameText(typeName)}\` is ${target.what}, but a policy must be a class.`,
+        }
+      case 'not-exported':
+        return {
+          problem:
+            `\`${typeNameText(typeName)}\` is a class in this file, but it is not exported. ` +
+            `Add \`export\` in front of \`class ${typeNameText(typeName)}\`.`,
+        }
+      case 'unknown':
+        return { problem: target.reason }
+    }
+  }
+
+  /** A method parameter: whether it may be missing, and its app class (if its type is one). */
+  private readMethodParameter(file: ParsedFile, parameter: ParamPattern): MethodParameterRecord {
+    let binding = parameter as Binding
+    let optional = false
+    if (binding.type === 'AssignmentPattern' && binding.left !== undefined) {
+      binding = binding.left
+      optional = true
+    }
+    const name = binding.type === 'Identifier' ? (binding.name ?? '…') : '…'
+    if (binding.optional === true) optional = true
+    let type = binding.typeAnnotation?.typeAnnotation
+    while (type?.type === 'TSParenthesizedType') type = type.typeAnnotation
+    if (type?.type === 'TSUnionType') {
+      const members = type.types.filter(
+        (member) => member.type !== 'TSNullKeyword' && member.type !== 'TSUndefinedKeyword',
+      )
+      if (members.length < type.types.length) optional = true
+      type = members.length === 1 ? members[0] : undefined
+    }
+    let classType: MethodParameterRecord['type']
+    if (type?.type === 'TSTypeReference') {
+      const target = this.resolveTypeName(file, type.typeName)
+      if (target.kind === 'class') {
+        classType = { file: this.relative(target.file), exportName: target.exportName }
+      }
+    }
+    return {
+      name,
+      ...(optional ? { optional: true as const } : {}),
+      ...(classType ? { type: classType } : {}),
+    }
   }
 
   private readParameter(file: ParsedFile, parameter: ParamPattern): ParameterRecord {
@@ -359,6 +449,7 @@ class SourceReader {
 interface Binding {
   readonly type: string
   readonly name?: string
+  readonly optional?: boolean
   readonly left?: Binding
   readonly typeAnnotation?: { readonly typeAnnotation: TSType } | null
 }
@@ -474,6 +565,18 @@ function constructorParameters(declaration: Class) {
     }
   }
   return undefined
+}
+
+/** The instance methods of a class (not the constructor, getters, setters or static methods). */
+function classMethods(declaration: Class) {
+  const methods: { method: string; params: ParamPattern[] }[] = []
+  for (const member of declaration.body.body) {
+    if (member.type !== 'MethodDefinition' || member.kind !== 'method' || member.static) continue
+    if (member.computed || member.key.type !== 'Identifier') continue
+    if (member.value.params.length === 0) continue
+    methods.push({ method: member.key.name, params: member.value.params })
+  }
+  return methods
 }
 
 /** The export name of the class `local`, if this file exports it. */

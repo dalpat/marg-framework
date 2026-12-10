@@ -37,6 +37,8 @@ export interface ColumnState {
   default?: { value: DefaultValue }
   unique?: { name: string | undefined }
   index?: { name: string | undefined }
+  /** The table's primary key (`table.string('id').primary()`). Only in `schema.create`. */
+  primary?: boolean
   change: boolean
   foreign?: ForeignKeyState
 }
@@ -87,6 +89,15 @@ export class ColumnDefinition {
   /** No two rows may have the same value. The index is named like `users_email_unique`. */
   unique(name?: string) {
     this.state.unique = { name }
+    return this
+  }
+
+  /**
+   * Makes this column the table's primary key, for a key that is not `table.id()`:
+   * `table.string('id').primary()`. Only when the table is created (`schema.create`).
+   */
+  primary() {
+    this.state.primary = true
     return this
   }
 

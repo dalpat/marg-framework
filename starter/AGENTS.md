@@ -17,6 +17,8 @@ marg db:seed            # run database/seeders/DatabaseSeeder (in one transactio
 marg migrate:fresh --seed   # drop every table, migrate, then seed
 marg make:seeder PostSeeder # new seeder in database/seeders
 marg make:factory PostFactory  # new factory in database/factories
+marg key:generate       # new APP_KEY in .env (it signs the cookies; logs everyone out)
+marg auth:prune-tokens  # delete API tokens that expired more than 24 hours ago
 pnpm install            # install packages
 pnpm exec tsc --noEmit  # type check
 ```
@@ -32,6 +34,8 @@ config/index.ts             lists every config file, so `Config` is typed
 routes/api.ts               API routes; every path here starts with /api
 routes/web.ts               (optional) routes with no prefix
 src/http/controllers/       controllers, one class per file, named like PostController
+src/http/requests/          request classes (validation + who may), named like StorePostRequest
+src/policies/               policies (who can do what to a model), named like PostPolicy
 src/services/               services (plain classes), named like PostService
 src/models/                 models, one class per file, named like Post (table: posts)
 database/migrations/        migrations, one file each: YYYY_MM_DD_HHMMSS_name.ts
@@ -296,6 +300,7 @@ export class Post extends Model<'posts'> {
 - `static override hidden = ['password']` leaves fields out of JSON. `createdAt`/`updatedAt`
   are filled when you save (turn off: `static override timestamps = false`).
 - Names are typed: a wrong column, relation or scope name is a TypeScript error.
+- A model with a policy names it second: `Model<'posts', PostPolicy>` (see Policies).
 
 ### Query
 
@@ -310,7 +315,8 @@ Also: `Post.all()`, `find` (null when missing), `first`, `where({ … })`, `orWh
 `whereNotIn`, `whereNull`, `whereNotNull`, `where((query) => …)` for brackets, `orderBy`,
 `latest`/`oldest` (by `createdAt`), `take`/`skip`, `count`, `exists`, and on a query `update({ … })`
 and `delete()`. Return a model, a list or a page from a controller: it goes out as JSON with
-camelCase keys. A page is `{ data, currentPage, perPage, total, lastPage, from, to }`.
+camelCase keys. A page is `{ data, currentPage, perPage, total, lastPage, from, to, path,
+firstPageUrl, lastPageUrl, nextPageUrl, prevPageUrl, links }` (URLs keep the other query values).
 
 ### Relations: always load them with `with`
 
@@ -342,7 +348,7 @@ await post.tags().attach([1, 2]) // also detach([…]) and sync([…])
 ```
 
 - There are no `fillable`/`guarded` lists: writes take typed fields, so only pass validated
-  input (later: `request.validated()`), never the raw request body.
+  input (`request.validated()`, see "Requests"), never the raw request body.
 
 ### Transactions
 
@@ -391,11 +397,215 @@ export default seeder(async ({ call }) => {
 - `marg db:seed` runs `DatabaseSeeder`, `marg db:seed PostSeeder` one seeder; all in one
   transaction, so a failing seeder leaves nothing behind.
 
+## Requests (validation)
+
+A request class says who may make the request and what it must send:
+
+```ts
+// src/http/requests/StorePostRequest.ts
+import { FormRequest } from 'marg/http'
+import { rule } from 'marg/validation'
+import { Post } from '../../models/Post.js'
+
+export class StorePostRequest extends FormRequest {
+  authorize() {
+    return this.can('create', Post) // required: allowEveryone(), authenticated() or a policy check
+  }
+
+  rules() {
+    return {
+      title: rule.string().required().max(255).unique(Post, 'title'),
+      body: rule.string().nullable(),
+    }
+  }
+}
+
+// src/http/controllers/PostController.ts: the parameter's type is enough (no decorator)
+store(request: StorePostRequest) {
+  return Post.create({ ...request.validated(), userId: Auth.id()! })
+}
+```
+
+- `authorize()` runs first. Not allowed: 403 "This action is unauthorized.", and nothing is
+  validated. It may be async. To keep a policy's own message or 404, return
+  `this.inspect('update', post)` instead of `this.can(...)`.
+- The input (JSON body + query string) is checked next. Failure: 422 with
+  `{ "message": "The title field is required. (and 1 more error)", "errors": { "title": [...] } }`
+  (nested fields use dots: `users.0.email`). Always JSON.
+- `request.validated()` is typed from `rules()` and has **only** the fields the rules name.
+- A field may be missing unless `.required()`. `null` needs `.nullable()`. For PATCH, use
+  `.required().sometimes()`: a missing field is skipped, a sent one must not be empty.
+- Rules: `rule.string()`, `integer()`, `number()`, `boolean()`, `date()` (gives a `Date`),
+  `array(itemRule)`, `object({ … })`, `enum(['a', 'b'])` or `enum(MyEnum)`. Then `min`, `max`,
+  `between` (characters, value or items), `email`, `url`, `regex`, `in([...])`, `confirmed`
+  (`passwordConfirmation`), `unique(Post, 'title', { ignore: this.param('post') })`,
+  `exists(User, 'id')`. Numbers and booleans sent as text (`'5'`, `'true'`) are converted.
+- Messages: `.message('Please enter a :attribute.')` changes the message of the rule just
+  before it; `.label('email address')` changes the field's name in every message.
+- In a request class: `this.user()`, `this.param('post')`, `this.header('…')`, `this.ip()`, `this.can(…)`.
+- Nest's `@Param()`, `@Query()`, `@Body()` still work next to a request parameter.
+- A request class has no constructor parameters. `validate(rules, input)` (from
+  `marg/validation`) validates anything else.
+
+## Policies (authorization)
+
+```ts
+// src/policies/PostPolicy.ts
+import { deny, denyAsNotFound } from 'marg/auth'
+
+export class PostPolicy {
+  constructor(private ownership: Ownership) {} // injection works, no @Injectable()
+
+  async before(user: User, ability: string) {
+    if (await user.hasRole('editor')) return true // true allows, false denies, undefined: ask the method
+  }
+
+  viewAny(user: User | null) {
+    return true
+  } // `| null`: guests may (else guests are denied)
+  create(user: User) {
+    return user.emailVerifiedAt !== null
+  }
+  update(user: User, post: Post) {
+    return post.userId === user.id || deny('You do not own this post.')
+  }
+  delete(user: User, post: Post) {
+    return post.userId === user.id || denyAsNotFound()
+  } // 404
+}
+
+// src/models/Post.ts: the model names its policy second in its extends line
+import type { PostPolicy } from '../policies/PostPolicy.js'
+
+export class Post extends Model<'posts', PostPolicy> {}
+```
+
+- That one line links them: TypeScript knows the policy from `Post` and from a post, and Marg
+  reads the line at start-up (`marg build` saves it). `import type` is enough. The user model
+  takes a policy the same way: `Authenticatable<'users', UserPolicy>`.
+- Checks are typed: a wrong ability name is a TypeScript error. `'create'` (a method with only
+  the user) takes the class: `can('create', Post)`; `'update'` takes a post: `can('update', post)`.
+- On the user: `await user.can('update', post)`, `user.cannot(…)`, `user.authorize(…)` (throws:
+  403, the policy's message, or 404). The user model extends `Authenticatable<'users'>`.
+- For the current request's user (guests too): `await authorize('update', post)` and
+  `await can(...)` from `marg/auth` (in controllers and services), `this.can(...)` in requests.
+- Methods may be async. Deny with `false`, `deny('message')` (403), `denyAsNotFound()` (404) or
+  `denyWithStatus(401)`. There are no gates: checks that are not about a model use the user
+  (`await user.hasRole('admin')`).
+- Roles and permissions are normal models and tables (`user.roles()` with `belongsToMany`).
+- App-wide check before every policy (like `Gate::before`), in `bootstrap/app.ts`:
+  `createApp({ authorization: { before: async (user) => ((await user.hasRole('super-admin')) ? true : undefined) } })`.
+  It is not called for guests.
+- Marg warns at start-up about a file in `src/policies/` that no model names.
+
+## Auth
+
+Login is built in: a session cookie for your own frontend, API tokens for scripts and apps.
+
+### The endpoints (your code)
+
+`marg new` (`--auth=api`, the default) adds them as normal app code: `AuthController`,
+`TokenController`, and the request classes `RegisterRequest`, `LoginRequest`, `CreateTokenRequest`.
+
+| Route                       | What it does                                                   |
+| --------------------------- | -------------------------------------------------------------- |
+| `POST /api/register`        | makes the user and logs them in                                |
+| `POST /api/login`           | `{ email, password, remember }`; 5 tries a minute per email+IP |
+| `POST /api/logout`          | ends the session (with a token: deletes that token)            |
+| `GET /api/user`             | the logged-in user                                             |
+| `GET`/`POST /api/tokens`    | list / make API tokens (the token text is shown once)          |
+| `DELETE /api/tokens/:token` | revoke a token                                                 |
+
+To remove them: delete those 5 files and their routes in `routes/api.ts`. The core stays.
+
+### Protect routes
+
+```ts
+Route.group({ middleware: ['auth'] }, () => {
+  Route.post('/posts', [PostController, 'store']) // guests get 401 {"message":"Unauthenticated."}
+})
+Route.get('/me', [UserController, 'show']).middleware('auth')
+Route.post('/login', [AuthController, 'login']).middleware('guest') // logged in: 403
+```
+
+`auth` accepts a session cookie or a Bearer token.
+
+### The current user
+
+```ts
+import { Auth } from 'marg/auth'
+
+Auth.user() // the User, or null for a guest
+Auth.userOrFail() // the User (a guest gets 401): use it behind the auth middleware
+Auth.id(), Auth.check(), Auth.guest(), Auth.viaRemember()
+await Auth.attempt(email, password, { remember: true }) // true: logged in (new session id)
+await Auth.login(user) // e.g. after register
+await Auth.logout()
+```
+
+- In a request class: `this.user()`. Policies get the same user (`user.can(...)`).
+- It is `request.user` underneath, so Nest guards and Passport still work.
+
+### Passwords
+
+- `await Hash.make(password)` and `await Hash.check(password, user.password)` (from `marg/auth`).
+- bcrypt, cost `BCRYPT_ROUNDS` (12). Login hashes again when the cost changes.
+- `password` and `rememberToken` are `hidden` on `User`: never in JSON.
+
+### API tokens
+
+```ts
+const { plainTextToken } = await user.createToken('my-phone', ['posts:read'])
+// the client sends: Authorization: Bearer <plainTextToken>
+user.tokenCan('posts:read') // the token's abilities; always true for a session login
+await user.tokens().where('id', id).delete() // revoke one; .delete() on all revokes all
+user.currentAccessToken() // the token of this request, or null
+```
+
+- Only a SHA-256 hash is stored. `createToken(name, abilities, { expiresAt })` for expiry.
+- Expired tokens are rejected. `marg auth:prune-tokens` deletes old ones.
+
+### Your frontend: cookies and CSRF
+
+- Same domain: `POST /api/login`, then the browser sends the session cookie by itself.
+- A request with the cookie that changes something (POST, PUT, PATCH, DELETE) must come from
+  your own pages: browsers send `Sec-Fetch-Site: same-origin`, which passes. Otherwise send
+  the header `X-XSRF-TOKEN` with the value of the `XSRF-TOKEN` cookie (axios does this).
+  Failure: 403 `{"message":"CSRF token mismatch."}` and `X-CSRF-Error: token-mismatch`.
+- Requests with a Bearer token skip this check.
+
+### Settings
+
+- `.env`: `APP_KEY` (signs the cookies; the app does not start without it; `marg new` sets it),
+  `SESSION_DRIVER` (`database` or `memory`), `SESSION_LIFETIME` (minutes), `BCRYPT_ROUNDS`,
+  `CACHE_LIMITER` (`database` or `memory`). More in `config/session.ts`.
+- Tables (in the first migrations): `sessions`, `cache` (rate limits), `personal_access_tokens`.
+
+### Rate limiting
+
+```ts
+import { RateLimiter } from 'marg/cache'
+import { TooManyRequestsException } from 'marg/http'
+
+if (await RateLimiter.tooManyAttempts(key, 5)) {
+  const seconds = await RateLimiter.availableIn(key)
+  throw new TooManyRequestsException(`Try again in ${seconds} seconds.`, seconds) // 429
+}
+await RateLimiter.hit(key) // counts for 60 seconds
+await RateLimiter.clear(key)
+```
+
+### Advanced: your own way to find the user
+
+`createApp({ auth: { user: (request) => … } })` in `bootstrap/app.ts` is tried when no session or
+token gave a user (for example an API key header). Give the user or `null`.
+
 ## Rules
 
 - Routes live in route files, not in decorators. `[PostController, 'index']` is type-checked: a
   wrong method name is a TypeScript error.
-- `Route.group({ prefix: '/admin' }, () => { … })` puts a prefix in front of a set of routes.
+- `Route.group({ prefix: '/admin', middleware: ['auth'] }, () => { … })` shares a prefix and
+  middleware (`auth`, `guest`) between routes. One route: `Route.get(…).middleware('auth')`.
 - What a controller method returns is sent as JSON.
 - Imports between app files use relative paths ending in `.js` (ESM), for example
   `'../src/http/controllers/PostController.js'`.

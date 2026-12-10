@@ -29,6 +29,11 @@ export class FacadeRoot {
     this.nest = nest
   }
 
+  /** A value bound with `bind()`, or `undefined`. @internal */
+  boundValue(token: InjectionToken): unknown {
+    return this.bound.get(token)
+  }
+
   /** @internal */
   resolve(facadeName: string, token: InjectionToken): unknown {
     if (this.bound.has(token)) return this.bound.get(token)
@@ -44,6 +49,11 @@ export class FacadeRoot {
 
 /** The apps that run now; the last one started is the one facades use. Usually there is one. */
 const runningApps: FacadeRoot[] = []
+
+/** The app facades use now (the last one started), if any. @internal */
+export function currentFacadeRoot(): FacadeRoot | undefined {
+  return runningApps.at(-1)
+}
 
 /** Facades use this app from now on, until `stopFacadeRoot` is called for it. */
 export function startFacadeRoot() {

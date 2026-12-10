@@ -3,6 +3,7 @@ import type { ConfigFilesIn } from 'marg/core'
 
 export { default as app } from './app.js'
 export { default as database } from './database.js'
+export { default as session } from './session.js'
 
 declare module 'marg/core' {
   interface ConfigFiles extends ConfigFilesIn<typeof import('./index.js')> {}

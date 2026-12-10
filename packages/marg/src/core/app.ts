@@ -1,4 +1,6 @@
 import type { ModuleMetadata } from '@nestjs/common'
+import type { AuthorizationOptions } from '../auth/authorizer.js'
+import type { AuthOptions } from '../auth/current-user.js'
 
 /** Anything Nest accepts in a module's `imports`: a module class, a dynamic module, … */
 export type NestModuleImport = NonNullable<ModuleMetadata['imports']>[number]
@@ -9,6 +11,18 @@ export interface AppOptions {
    * They work next to the module Marg builds from your controllers.
    */
   readonly imports?: readonly NestModuleImport[]
+
+  /**
+   * Who makes each request (`Auth.user()`, `this.user()` in requests). Login comes in a later
+   * step; until then, a small hook: `auth: { user: (request) => … }`.
+   */
+  readonly auth?: AuthOptions
+
+  /**
+   * Policy checks for the whole app: `authorization: { before: (user, ability) => … }` runs
+   * before every policy, like Laravel's `Gate::before` (for example, for a super-admin).
+   */
+  readonly authorization?: AuthorizationOptions
 }
 
 const margApp = Symbol.for('marg.app')

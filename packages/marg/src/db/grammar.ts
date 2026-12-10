@@ -68,6 +68,7 @@ export function columnModifiers(
   let result = builder
   if (!column.nullable) result = result.notNull()
   if (column.default !== undefined) result = result.defaultTo(defaultValue(column, family))
+  if (column.primary === true) result = result.primaryKey()
   return result
 }
 

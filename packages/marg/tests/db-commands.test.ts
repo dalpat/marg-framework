@@ -52,6 +52,8 @@ test('make:migration names the file with the time, and guesses the table like La
 
   expect(migrationFiles()).toEqual([
     '0001_01_01_000000_create_users_table.ts',
+    '0001_01_01_000001_create_cache_table.ts',
+    '0001_01_01_000002_create_personal_access_tokens_table.ts',
     '2026_12_10_090507_add_votes_to_posts_table.ts',
     '2026_12_10_090507_create_posts_table.ts',
     '2026_12_10_090507_fix_old_data.ts',
@@ -146,6 +148,8 @@ test('status, rollback, --step and fresh', async () => {
     '',
     '  Migration name ................................................ Batch / Status',
     '  0001_01_01_000000_create_users_table ................................. [1] Ran',
+    '  0001_01_01_000001_create_cache_table ................................. [1] Ran',
+    '  0001_01_01_000002_create_personal_access_tokens_table ................ [1] Ran',
     '  2026_12_10_090507_create_posts_table ................................. [1] Ran',
     '  2026_12_11_000000_create_tags_table .................................. [1] Ran',
     '',
@@ -157,7 +161,7 @@ test('status, rollback, --step and fresh', async () => {
 
   output = []
   await migrateStatus({ appFolder, log })
-  expect(output[4]).toBe(
+  expect(output[6]).toBe(
     '  2026_12_11_000000_create_tags_table .................................. Pending',
   )
 
@@ -165,13 +169,13 @@ test('status, rollback, --step and fresh', async () => {
   await migrateFresh({ appFolder, log })
   expect(output.slice(0, 2)).toEqual([
     '\n  Dropping all tables.\n',
-    expect.stringMatching(/^ {2}3 table\(s\) \.+ [\d.]+ms DONE$/),
+    expect.stringMatching(/^ {2}6 table\(s\) \.+ [\d.]+ms DONE$/),
   ])
-  expect(output.filter((line) => line.endsWith('DONE'))).toHaveLength(4)
+  expect(output.filter((line) => line.endsWith('DONE'))).toHaveLength(6)
 
   output = []
   await migrateRollback({ appFolder, log })
-  expect(output.filter((line) => line.endsWith('DONE'))).toHaveLength(3)
+  expect(output.filter((line) => line.endsWith('DONE'))).toHaveLength(5)
   output = []
   await migrateRollback({ appFolder, log })
   expect(output).toEqual(['\n  Nothing to roll back.\n'])
@@ -206,10 +210,45 @@ test('db:types writes database/types.ts from the migrations, with no database; t
 // Generated: do not edit, and commit it. \`marg serve\` updates it when a migration changes;
 // \`marg db:types --check\` fails when it is out of date. Names are the database names (snake_case).
 
-import type { Generated } from 'marg/db'
+import type { ColumnType, Generated } from 'marg/db'
+
+export type JsonValue = JsonArray | JsonObject | JsonPrimitive
+export type JsonArray = JsonValue[]
+export type JsonObject = { [key: string]: JsonValue | undefined }
+export type JsonPrimitive = boolean | number | string | null
 
 /** A Date on PostgreSQL, MySQL and MariaDB; text on SQLite. Models give a Date. */
 export type Timestamp = Date | string
+/** The parsed value on PostgreSQL and MySQL; text on SQLite. Written as JSON text. Models give the value. */
+export type Json = ColumnType<JsonValue, string, string>
+
+export interface CacheTable {
+  key: string
+  value: string
+  expiration: number
+}
+
+export interface PersonalAccessTokensTable {
+  id: Generated<number>
+  tokenable_type: string
+  tokenable_id: number
+  name: string
+  token: string
+  abilities: Json | null
+  last_used_at: Timestamp | null
+  expires_at: Timestamp | null
+  created_at: Timestamp | null
+  updated_at: Timestamp | null
+}
+
+export interface SessionsTable {
+  id: string
+  user_id: number | null
+  ip_address: string | null
+  user_agent: string | null
+  payload: string
+  last_activity: number
+}
 
 export interface UsersTable {
   id: Generated<number>
@@ -224,11 +263,21 @@ export interface UsersTable {
 
 /** Every table, by name. */
 export interface DB {
+  cache: CacheTable
+  personal_access_tokens: PersonalAccessTokensTable
+  sessions: SessionsTable
   users: UsersTable
 }
 
 /** The columns models cast: to boolean, to Date (date), from JSON (json), to exact text (decimal). */
 export interface Casts {
+  personal_access_tokens: {
+    abilities: 'json'
+    last_used_at: 'date'
+    expires_at: 'date'
+    created_at: 'date'
+    updated_at: 'date'
+  }
   users: {
     email_verified_at: 'date'
     created_at: 'date'

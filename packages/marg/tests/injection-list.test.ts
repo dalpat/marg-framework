@@ -3,6 +3,9 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { afterEach, expect, test, vi } from 'vitest'
 import { readInjectionList, saveInjectionList } from '../src/core/read-source.js'
+import { createDatabase, openDatabase } from '../src/db/connect.js'
+import { findMigrationFiles, Migrator } from '../src/db/migrator.js'
+import { settingsFor } from './db-helpers.js'
 
 const folders: string[] = []
 
@@ -66,6 +69,95 @@ test('marg build saves the list; production starts from it without loading the p
   expect(loaded).not.toHaveBeenCalled()
   vi.doUnmock('oxc-parser')
   vi.doUnmock('../src/core/read-source.js')
+})
+
+test('marg build also saves method parameter types and policy links: request classes and policies work without the parser', async () => {
+  const folder = mkdtempSync(join(import.meta.dirname, '.tmp-'))
+  folders.push(folder)
+  cpSync(join(import.meta.dirname, 'fixtures/auth-app'), folder, { recursive: true })
+  const code = { directory: folder, extension: '.ts' }
+  const settings = settingsFor(`sqlite:${join(folder, 'database.sqlite')}`)
+  await createDatabase(settings, folder)
+  const db = await openDatabase(settings, folder)
+  await new Migrator(db, settings, findMigrationFiles(code)).migrate()
+  await db.destroy()
+
+  const list = JSON.parse(readFileSync(saveInjectionList(code), 'utf8'))
+  // A controller method's parameter typed with a request class (next to Nest's @Param()).
+  expect(list.methods).toContainEqual({
+    file: 'src/http/controllers/PostController.ts',
+    className: 'PostController',
+    exportName: 'PostController',
+    method: 'update',
+    parameters: [
+      { name: 'id' },
+      {
+        name: 'request',
+        type: { file: 'src/http/requests/UpdatePostRequest.ts', exportName: 'UpdatePostRequest' },
+      },
+    ],
+  })
+  // The policy each model names in its extends line (a default export for UserPolicy).
+  expect(list.policies).toEqual([
+    {
+      file: 'src/models/Post.ts',
+      className: 'Post',
+      exportName: 'Post',
+      policy: { file: 'src/policies/PostPolicy.ts', exportName: 'PostPolicy' },
+    },
+    {
+      file: 'src/models/User.ts',
+      className: 'User',
+      exportName: 'User',
+      policy: { file: 'src/policies/UserPolicy.ts', exportName: 'default' },
+    },
+  ])
+  // A policy method that lets guests in (`user: User | null`).
+  expect(list.methods).toContainEqual({
+    file: 'src/policies/PostPolicy.ts',
+    className: 'PostPolicy',
+    exportName: 'PostPolicy',
+    method: 'viewAny',
+    parameters: [
+      { name: '_user', optional: true, type: { file: 'src/models/User.ts', exportName: 'User' } },
+    ],
+  })
+
+  vi.resetModules()
+  vi.doMock('oxc-parser', () => {
+    throw new Error('oxc-parser must not be loaded')
+  })
+  vi.doMock('../src/core/read-source.js', () => {
+    throw new Error('the source reader must not be loaded')
+  })
+  vi.stubEnv('DATABASE_URL', `sqlite:${join(folder, 'database.sqlite')}`)
+  vi.spyOn(console, 'warn').mockImplementation(() => {})
+  const { startApp } = await import('../src/core/start-app.js')
+  const { Logger } = await import('@nestjs/common')
+  vi.spyOn(Logger.prototype, 'warn').mockImplementation(() => {})
+
+  const app = await startApp(join(folder, 'bootstrap/app.ts'), { port: 0, logs: false })
+  try {
+    const invalid = await fetch(`${app.url}/api/messages`, { method: 'POST' })
+    expect(invalid.status).toBe(422)
+    // viewAny(user: User | null): a guest is let in. Post's policy came from the saved list.
+    const posts = await fetch(`${app.url}/api/posts`)
+    expect(await posts.json()).toEqual([])
+    type Models = typeof import('./fixtures/auth-app/src/models/Post.js') &
+      typeof import('./fixtures/auth-app/src/models/User.js')
+    const { Post }: Models = await import(join(folder, 'src/models/Post.ts'))
+    const { User }: Models = await import(join(folder, 'src/models/User.ts'))
+    const { can } = await import('../src/auth/index.js')
+    const draft = new Post({ title: 'Draft', userId: 1, published: false })
+    expect(await can('view', draft)).toBe(false)
+    expect(await new User({ id: 1 } as never).can('view', draft)).toBe(true)
+  } finally {
+    await app.close()
+    vi.unstubAllEnvs()
+    vi.restoreAllMocks()
+    vi.doUnmock('oxc-parser')
+    vi.doUnmock('../src/core/read-source.js')
+  }
 })
 
 const servicesSource = {
@@ -151,4 +243,90 @@ test('only exported classes with constructor parameters are listed', () => {
       ],
     },
   ])
+})
+
+const policyApp = {
+  'package.json': '{ "type": "module" }',
+  'tsconfig.json': '{ "compilerOptions": { "paths": { "@/*": ["./src/*"] } } }',
+  'src/policies/PostPolicy.ts': 'export class PostPolicy {}',
+  'src/policies/TagPolicy.ts': 'export default class TagPolicy {}',
+  'src/policies/index.ts': "export { PostPolicy as ArticlePolicy } from './PostPolicy.js'",
+  'src/policies/UserPolicy.ts': 'export class UserPolicy {}',
+  'src/models/Article.ts': `import { Model } from 'marg/orm'
+    import type { ArticlePolicy } from '@/policies/index.js'
+    export class Article extends Model<'articles', ArticlePolicy> {}`,
+  // A generic base model: its second type argument is its own type parameter, not a policy.
+  'src/models/Base.ts': `import { Model } from 'marg/orm'
+    export abstract class Base<T extends string, P> extends Model<T, P> {}`,
+  'src/models/Plain.ts': `import { Model } from 'marg/orm'
+    export class Plain extends Model<'plains'> {}`,
+  'src/models/Post.ts': `import { Model } from 'marg/orm'
+    import type { PostPolicy } from '../policies/PostPolicy.js'
+    export class Post extends Model<'posts', PostPolicy> {}`,
+  'src/models/Tag.ts': `import { Model } from 'marg/orm'
+    import type TagPolicy from '@/policies/TagPolicy.js'
+    export default class Tag extends Model<'tags', TagPolicy> {}`,
+  'src/models/User.ts': `import { Authenticatable } from 'marg/auth'
+    import type * as policies from '../policies/UserPolicy.js'
+    export class User extends Authenticatable<'users', policies.UserPolicy> {}`,
+}
+
+test('the policy a model names in its extends line is read and linked: import type, default exports, paths, re-exports, Authenticatable', async () => {
+  const folder = writeApp(tmpdir(), policyApp)
+  const code = { directory: folder, extension: '.ts' }
+  const list = readInjectionList(code)
+
+  const link = (model: string, exportName: string, policy: string, policyExport: string) => ({
+    file: `src/models/${model}.ts`,
+    className: model,
+    exportName,
+    policy: { file: `src/policies/${policy}.ts`, exportName: policyExport },
+  })
+  expect(list.policies).toEqual([
+    link('Article', 'Article', 'PostPolicy', 'PostPolicy'),
+    link('Post', 'Post', 'PostPolicy', 'PostPolicy'),
+    link('Tag', 'default', 'TagPolicy', 'default'),
+    link('User', 'User', 'UserPolicy', 'UserPolicy'),
+  ])
+
+  // Imported now: an earlier test reset the modules, and the app's models import marg/orm anew.
+  const { findPolicies } = await import('../src/core/discovery.js')
+  const { policies, links, unlinked } = await findPolicies(code, list)
+  const load = async (file: string) => (await import(join(folder, file))) as Record<string, unknown>
+  const { PostPolicy } = await load('src/policies/PostPolicy.ts')
+  const { default: TagPolicy } = await load('src/policies/TagPolicy.ts')
+  const { UserPolicy } = await load('src/policies/UserPolicy.ts')
+  expect(links.get((await load('src/models/Post.ts')).Post as never)).toBe(PostPolicy)
+  expect(links.get((await load('src/models/Article.ts')).Article as never)).toBe(PostPolicy)
+  expect(links.get((await load('src/models/Tag.ts')).default as never)).toBe(TagPolicy)
+  expect(links.get((await load('src/models/User.ts')).User as never)).toBe(UserPolicy)
+  expect(links.size).toBe(4)
+  expect(new Set(policies)).toEqual(new Set([PostPolicy, TagPolicy, UserPolicy]))
+  expect(unlinked).toEqual([])
+})
+
+test('a policy Marg cannot use stops start-up with every problem', async () => {
+  const folder = writeApp(tmpdir(), {
+    'package.json': '{ "type": "module" }',
+    'src/policies/Shapes.ts': 'export interface ShapePolicy {}',
+    'src/models/Shape.ts': `import { Model } from 'marg/orm'
+      import type { ShapePolicy } from '../policies/Shapes.js'
+      export class Shape extends Model<'shapes', ShapePolicy> {}`,
+    'src/models/Note.ts': `import { Model } from 'marg/orm'
+      class NotePolicy {}
+      export class Note extends Model<'notes', NotePolicy> {}`,
+  })
+  const code = { directory: folder, extension: '.ts' }
+  const { findPolicies, PolicyLinkError } = await import('../src/core/discovery.js')
+
+  const starting = findPolicies(code, readInjectionList(code))
+
+  await expect(starting).rejects.toThrow(PolicyLinkError)
+  await expect(starting).rejects.toThrow(
+    [
+      'The app cannot start: Marg cannot link 2 models to their policies.',
+      '  - src/models/Note.ts: Note: `NotePolicy` is a class in this file, but it is not exported. Add `export` in front of `class NotePolicy`.',
+      '  - src/models/Shape.ts: Shape: `ShapePolicy` is an interface, but a policy must be a class.',
+    ].join('\n'),
+  )
 })

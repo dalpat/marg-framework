@@ -399,10 +399,16 @@ export default migration({
 
 ## 10. Validation and authorization
 
+Decided 2026-12-10, after checking Laravel PHP, Rust and Go.
+
 ### Request classes
 
-- Rules use a **typed rule builder**, not strings. So `request.validated()` has the correct type.
-- **`authorize()` is required.** If it is missing, the code fails. Public routes use `allowEveryone()`.
+- Rules use a **typed rule builder**, not strings, so `request.validated()` has the correct type. Rules include `required`, `email`, `min`, `max`, `confirmed`, `unique`/`exists` (checked against the database), `nullable`, and "sometimes" for PATCH (a missing field is skipped).
+- **Only validated fields** reach your code (like Laravel Rust and Go). Anything extra in the request is dropped.
+- **`authorize()` is required** (like Laravel Rust). Public routes use `allowEveryone()`.
+- **Failure:** `422` with Laravel's JSON shape, the same in PHP, Rust and Go:
+  `{ "message": "The title field is required. (and 1 more error)", "errors": { "title": ["The title field is required."] } }`
+- Custom messages: `rule.string().required().message('Please enter a title')`.
 
 ```ts
 // src/http/requests/StorePostRequest.ts
@@ -413,34 +419,45 @@ export class StorePostRequest extends FormRequest {
 
   rules() {
     return {
-      title: rule.string().required().max(255),
+      title: rule.string().required().max(255).unique(Post, 'title'),
       body: rule.string().required(),
     }
   }
 }
-```
 
-```ts
-// a public route
-export class ContactRequest extends FormRequest {
-  authorize() {
-    return allowEveryone()
-  }
-  // ...
+// a controller gets typed, validated data
+store(request: StorePostRequest) {
+  return Post.create({ ...request.validated(), userId: Auth.id() })
 }
 ```
 
 ### Policies
 
+- **The model names its policy in its `extends` line:** `export class Post extends Model<'posts', PostPolicy> {}` (decided 2026-12-10, like Laravel PHP's `#[UsePolicy]`). TypeScript then knows the policy from both `Post` and `post`, so every `user.can(...)` is typed. At run time Marg reads this line from the source (like constructor types); `marg build` saves it. Marg warns at start-up about a file in `src/policies/` that no model links to.
+- **Typed checks that read like English:** `await user.can('update', post)`. `'update'` must be a method on `PostPolicy`, so a typo is an editor error. `'create'` takes the class (`Post`), `'update'` takes a post. `this.authorize('update', post)` in a request or controller answers 403 when denied.
+- **Policies can be async and can use constructor injection**, so they can look up roles and permissions in the database.
+- **`before()`** per policy, plus **one app-wide `before()`** (like Laravel's `Gate::before`), for example for a super-admin.
+- **Denials:** 403 "This action is unauthorized.", or a custom message, or 404 (`denyAsNotFound`).
+- **No gates** (only Laravel PHP has them). Checks that are not about a model use the user directly, for example `await user.hasPermission('view admin')`.
+- This leaves room for RBAC / Spatie-style permissions: roles and permissions are normal models and tables, policies use them, and the app-wide `before()` handles super-admins.
+- Login arrives in step 8. Until then, the current user comes from a small hook, and tests use a fake user.
+
 ```ts
+// src/models/Post.ts
+export class Post extends Model<'posts', PostPolicy> {}
+
 // src/policies/PostPolicy.ts
-export class PostPolicy extends Policy<Post> {
+export class PostPolicy {
+  async before(user: User) {
+    if (await user.hasRole('super-admin')) return true
+  }
+
   create(user: User) {
-    return user.isVerified
+    return user.emailVerifiedAt !== null
   }
 
   update(user: User, post: Post) {
-    return post.authorId === user.id
+    return post.userId === user.id
   }
 }
 ```
@@ -449,7 +466,11 @@ export class PostPolicy extends Policy<Post> {
 
 ## 11. Controllers and API Resources
 
-API Resources decide **which fields go out as JSON**. They also give the typed API client its types.
+**No resource classes** (decided 2026-12-10, like Laravel Rust and Go; Laravel PHP has `JsonResource`). Controllers return models; the JSON shape comes from `static hidden` on the model, `.with()`, and `paginator.map(...)` for a smaller shape. Resource classes may come later if people miss them.
+
+**Paginator JSON** is flat and camelCase (like Laravel Rust and Go): `{ data, currentPage, perPage, total, lastPage, from, to, path, firstPageUrl, lastPageUrl, nextPageUrl, prevPageUrl, links }`.
+
+The examples below show the older resource idea and are kept for reference only.
 
 ```ts
 // src/http/controllers/PostController.ts
@@ -489,26 +510,35 @@ export class PostResource extends Resource<Post> {
 - **Same domain**, so login uses a normal session cookie. No CORS (cross-domain rules) and no token handling for the app's own frontend.
 - **No Inertia.** The frontend is a normal React app (other frameworks later).
 
-### Typed API client
+### No generated API client (decided 2026-12-10)
 
-Marg reads route files, request rules and API Resources. Then it **generates a typed client** for the frontend.
-
-```ts
-// in the frontend
-const post = await api.posts.store({ title: 'Hello world', body: '...' })
-//    ^ typed from PostResource      ^ typed from StorePostRequest
-```
-
-- If a backend field changes, the frontend gets a type error right away.
-- The same client can later be used by a separate frontend or a mobile app.
+- **The frontend stays free.** Marg does not generate or impose a client. Frontend developers call the API however they like: `fetch`, axios, TanStack Query…
+- Laravel PHP has Wayfinder (beta), which generates route functions; Laravel Rust and Go have nothing like it.
+- A typed client may come later as an **optional add-on**, never part of the starter.
 
 ---
 
 ## 13. Auth
 
-- **Session cookie** for the app's own frontend (same domain).
-- **API tokens** for other clients, like mobile apps or other services (similar to Laravel Sanctum).
-- Facade: `Auth.user()`, `Auth.id()`, `Auth.check()`.
+Decided 2026-12-10, after checking Laravel PHP, Rust and Go.
+
+**Core (always there):**
+
+- `Auth.attempt(email, password, { remember })`, `Auth.login(user)`, `Auth.logout()`, `Auth.user()`, `Auth.id()`, `Auth.check()`, `Auth.guest()`.
+- **Session cookie** for the app's own frontend. Sessions stored in the **database** by default (a `sessions` table), like Laravel PHP, Rust and Go; `memory` for tests.
+- **Passwords** hashed with bcrypt (cost 12), rehashed on login when the cost changes. Never in JSON.
+- **CSRF** for cookie logins: the `Sec-Fetch-Site` check, plus an `XSRF-TOKEN` cookie for JavaScript clients (like Laravel Rust and Go). Bearer-token requests don't need it.
+- **API tokens, Sanctum style:** `user.createToken(name, abilities)`, stored as SHA-256 hashes, sent as `Authorization: Bearer …`, `tokenCan('posts:read')`, revoke, optional expiry.
+- **The `auth` middleware** accepts a session or a token. Guests get **401 JSON** on API routes.
+- The current user fills `request.user` (the same place Nest and Passport use), so step 6's `this.user()` and `user.can()` use it.
+
+**A choice on top, like Laravel's Breeze / Fortify / Jetstream:**
+
+- `marg new my-app --auth=api` (**default**): the starter gets ready endpoints as normal app code you own: `/api/register`, `/api/login`, `/api/logout`, `/api/user`. Login is rate-limited (5 tries a minute per email + IP).
+- `marg new my-app --auth=none`: core only, build your own.
+- Later: starter kits with screens (after the frontend step), and packages can add their own auth.
+
+**Later (after mail exists):** email verification, password reset, social login.
 
 ---
 
@@ -562,7 +592,6 @@ marg migrate                 run migrations: create and change tables in the dat
 marg migrate:rollback        undo the last migrations (uses `down`)
 marg db:types                build database/types.ts from the migration files (--check, --from-database)
 marg route:list              show all routes
-marg api:client              generate the typed API client
 marg test                    run the tests
 ```
 
@@ -636,7 +665,6 @@ packages/
       cache/            marg/cache
       log/              marg/log
       testing/          marg/testing     test app, HTTP helpers, fakes, factories
-      client/           marg/client      typed API client generator
       cli/              the `marg` command (not imported)
 starter/                the template used by `marg new` (shipped inside the `marg` package, so it always matches the installed version and works offline)
 docs/                   framework docs (shipped inside the package too)
@@ -652,7 +680,7 @@ docs/                   framework docs (shipped inside the package too)
 - Routing, controllers, middleware
 - Models, relations, eager loading, migrations (up and down)
 - Requests (validation) and policies
-- API Resources and the typed API client
+- JSON responses: no resource classes, paginator with page URLs (folded into the auth step)
 - Auth: session cookie and API tokens
 - Facades: cache, config, log, auth
 - Serving the frontend (one deploy)
@@ -683,6 +711,9 @@ docs/                   framework docs (shipped inside the package too)
 - Name: **Marg** (Hindi for "the path, the way"). CLI `marg`.
 - Packaging: **one npm package, `marg`**, like Laravel ships one package in PHP, Rust and Go. Parts are imported as `marg/<part>` (section 17).
 - Query builder: **Kysely** (see [research/KYSELY.md](research/KYSELY.md)).
+- Auth (2026-12-10): **core always there** (`Auth` facade, database sessions, bcrypt, CSRF, Sanctum-style tokens, `auth` middleware with 401 JSON); **`marg new --auth=api` by default** (ready endpoints as app code), `--auth=none` for core only; verification, reset and social login after mail (section 13).
+- Responses (2026-12-10): **no resource classes** and **no generated API client** (frontend stays free; a client may come later as an optional add-on); paginator stays flat camelCase and gains page URLs (sections 11, 12).
+- Requests and policies (2026-12-10): **typed rule builder**, **only validated fields**, **required `authorize()`**, Laravel's **422 JSON**; policies linked in the model's **`extends Model<'posts', PostPolicy>`** line, **typed `await user.can('update', post)`**, async + injectable policies, per-policy and **app-wide `before()`**, **no gates** (section 10).
 - Types (2026-12-10): **built from the migration files**, not a live database; committed; `marg serve` regenerates on migration changes; `db:types --check` and `marg build` catch stale types; `migrate` stays pure; clear error for a missing table; no model `casts` list for now (section 9).
 - Models (2026-12-10): **no fillable/guarded lists** (only validated input is written), **automatic casts** from column types, **seeders and factories** Laravel style with `db:seed` and `migrate:fresh --seed` (section 9).
 - Database (2026-12-10): **keep `down` and `migrate:rollback`** (Laravel PHP has them; Laravel Rust and Go dropped them on purpose); **switching databases is one line in `.env`**: all three drivers in the starter, `DB_CONNECTION` + `DATABASE_URL` or `DB_*` parts with Laravel's defaults (section 9).

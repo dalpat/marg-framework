@@ -7,7 +7,8 @@ const UserFactory = factory(
     name: fake.person.fullName(),
     email: fake.internet.email(),
     emailVerifiedAt: new Date(),
-    password: fake.internet.password(),
+    // The bcrypt hash of 'password', so factory users can log in.
+    password: '$2b$12$P0ns9BdhBYhx2R0NpCvjxOerkNs3KebRq4QJO/nzi.LK0mprk4.AC',
   }),
   {
     // User.factory().unverified()

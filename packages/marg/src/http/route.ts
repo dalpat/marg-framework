@@ -19,24 +19,62 @@ export type ControllerAction<TController extends ControllerClass> = readonly [
   method: ControllerMethod<TController>,
 ]
 
+/**
+ * Route middleware, by name:
+ * - `'auth'`: only logged-in users (a session cookie or a Bearer token); guests get 401
+ *   `{ "message": "Unauthenticated." }`.
+ * - `'guest'`: only guests (like Laravel's `RedirectIfAuthenticated`); a logged-in user gets 403
+ *   `{ "message": "Already authenticated." }`.
+ *
+ * Inside, each is a Nest guard on the controller method.
+ */
+export type RouteMiddleware = 'auth' | 'guest'
+
+/** The route middleware names Marg knows. @internal */
+export const routeMiddlewareNames: readonly RouteMiddleware[] = ['auth', 'guest']
+
 /** One route, as written in a route file. */
 export interface RouteDefinition {
   readonly method: HttpMethod
   readonly path: string
   readonly controller: ControllerClass
   readonly action: string
+  /** The route's middleware, from its groups first, then its own `.middleware(…)`. */
+  readonly middleware: readonly RouteMiddleware[]
 }
 
 export interface RouteGroupOptions {
   /** Put this in front of every path in the group, for example `'/admin'`. */
   readonly prefix?: string
+  /** Middleware for every route in the group, for example `['auth']`. */
+  readonly middleware?: readonly RouteMiddleware[]
+}
+
+/** What `Route.get()` (and the others) give: add middleware to that one route. */
+export interface PendingRoute {
+  /** Middleware for this route: `Route.get('/user', [UserController, 'show']).middleware('auth')`. */
+  middleware(...names: RouteMiddleware[]): PendingRoute
 }
 
 /** Routes being collected while Marg loads a route file. `undefined` when no route file is loading. */
 let collectedRoutes: RouteDefinition[] | undefined
-const groupPrefixes: string[] = []
+const groups: RouteGroupOptions[] = []
 
-function addRoute(method: HttpMethod, path: string, action: ControllerAction<ControllerClass>) {
+function checkMiddleware(names: readonly string[]) {
+  for (const name of names) {
+    if (!(routeMiddlewareNames as readonly string[]).includes(name)) {
+      throw new Error(
+        `Unknown route middleware '${name}'. Use one of: ${routeMiddlewareNames.join(', ')}.`,
+      )
+    }
+  }
+}
+
+function addRoute(
+  method: HttpMethod,
+  path: string,
+  action: ControllerAction<ControllerClass>,
+): PendingRoute {
   if (collectedRoutes === undefined) {
     throw new Error(
       `Route.${method.toLowerCase()}('${path}') was called outside a route file. ` +
@@ -44,12 +82,22 @@ function addRoute(method: HttpMethod, path: string, action: ControllerAction<Con
     )
   }
   const [controller, name] = action
-  collectedRoutes.push({
+  const route = {
     method,
-    path: joinPaths(...groupPrefixes, path),
+    path: joinPaths(...groups.map((group) => group.prefix ?? ''), path),
     controller,
     action: name,
-  })
+    middleware: groups.flatMap((group) => group.middleware ?? []),
+  }
+  collectedRoutes.push(route)
+  const pending: PendingRoute = {
+    middleware(...names) {
+      checkMiddleware(names)
+      route.middleware = [...route.middleware, ...names]
+      return pending
+    },
+  }
+  return pending
 }
 
 /**
@@ -60,42 +108,60 @@ function addRoute(method: HttpMethod, path: string, action: ControllerAction<Con
  * Route.get('/posts', [PostController, 'index'])
  * Route.post('/posts', [PostController, 'store'])
  *
- * Route.group({ prefix: '/admin' }, () => {
+ * Route.group({ prefix: '/admin', middleware: ['auth'] }, () => {
  *   Route.delete('/posts/:post', [AdminPostController, 'destroy'])
  * })
+ *
+ * Route.get('/user', [UserController, 'show']).middleware('auth')
  * ```
  */
 export const Route = {
-  get<TController extends ControllerClass>(path: string, action: ControllerAction<TController>) {
-    addRoute('GET', path, action)
+  get<TController extends ControllerClass>(
+    path: string,
+    action: ControllerAction<TController>,
+  ): PendingRoute {
+    return addRoute('GET', path, action)
   },
 
-  post<TController extends ControllerClass>(path: string, action: ControllerAction<TController>) {
-    addRoute('POST', path, action)
+  post<TController extends ControllerClass>(
+    path: string,
+    action: ControllerAction<TController>,
+  ): PendingRoute {
+    return addRoute('POST', path, action)
   },
 
-  put<TController extends ControllerClass>(path: string, action: ControllerAction<TController>) {
-    addRoute('PUT', path, action)
+  put<TController extends ControllerClass>(
+    path: string,
+    action: ControllerAction<TController>,
+  ): PendingRoute {
+    return addRoute('PUT', path, action)
   },
 
-  patch<TController extends ControllerClass>(path: string, action: ControllerAction<TController>) {
-    addRoute('PATCH', path, action)
+  patch<TController extends ControllerClass>(
+    path: string,
+    action: ControllerAction<TController>,
+  ): PendingRoute {
+    return addRoute('PATCH', path, action)
   },
 
-  delete<TController extends ControllerClass>(path: string, action: ControllerAction<TController>) {
-    addRoute('DELETE', path, action)
+  delete<TController extends ControllerClass>(
+    path: string,
+    action: ControllerAction<TController>,
+  ): PendingRoute {
+    return addRoute('DELETE', path, action)
   },
 
-  /** Share options (for now: a path prefix) between the routes defined inside `routes`. */
+  /** Share a path prefix and middleware between the routes defined inside `routes`. */
   group(options: RouteGroupOptions, routes: () => void) {
-    groupPrefixes.push(options.prefix ?? '')
+    checkMiddleware(options.middleware ?? [])
+    groups.push(options)
     try {
       const result: unknown = routes()
       if (result instanceof Promise) {
         throw new Error('Route.group() needs a normal function. Remove `async` from it.')
       }
     } finally {
-      groupPrefixes.pop()
+      groups.pop()
     }
   },
 } as const
@@ -110,7 +176,7 @@ export async function collectRoutes(loadRouteFile: () => Promise<unknown>) {
   }
   const routes: RouteDefinition[] = []
   collectedRoutes = routes
-  groupPrefixes.length = 0
+  groups.length = 0
   try {
     await loadRouteFile()
   } finally {

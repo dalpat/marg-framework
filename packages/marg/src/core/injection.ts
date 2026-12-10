@@ -10,6 +10,7 @@ import {
   type ClassRecord,
   type InjectionList,
   loadInjectionList,
+  type MethodRecord,
   type ParameterRecord,
 } from './injection-list.js'
 import { readNestModules } from './nest-modules.js'
@@ -38,14 +39,34 @@ export class InjectionError extends Error {
 /** Classes whose `design:paramtypes` Marg wrote (not TypeScript), so a second start redoes them. */
 const writtenByMarg = new WeakSet<AnyClass>()
 
+/** One method parameter, as the source (or `marg build`'s list) describes it. */
+export interface MethodParameter {
+  readonly name: string
+  /** It may be missing: `user?: User`, `user: User | null`, `user = null`. */
+  readonly optional: boolean
+  /** The app class it is typed with (`request: StorePostRequest`), if any. */
+  readonly type: AnyClass | undefined
+}
+
+/** What `prepareInjection` found. */
+export interface PreparedInjection {
+  /** The classes to register as providers in the generated app module. */
+  readonly providers: readonly AnyClass[]
+  /** A method's parameters (from the class, or the parent class that has the method). */
+  methodParameters(
+    target: AnyClass,
+    method: string,
+  ): Promise<readonly MethodParameter[] | undefined>
+}
+
 /**
  * Lets Nest inject into plain classes (no `@Injectable()`), like Laravel's container:
  *
  * 1. Writes each class's constructor types (`design:paramtypes`, which Nest reads), from the
  *    TypeScript source in development and tests, or from the list `marg build` saved.
- * 2. Finds the app classes the controllers need (and what those need, and so on). These are
- *    returned, to be registered as providers in the generated app module, unless a Nest module
- *    from `createApp({ imports })` already exports them.
+ * 2. Finds the app classes the controllers and policies need (and what those need, and so on).
+ *    These (and the policies) are returned, to be registered as providers in the generated app
+ *    module, unless a Nest module from `createApp({ imports })` already exports them.
  *
  * Stops with an `InjectionError` that lists every parameter that cannot be injected.
  */
@@ -53,8 +74,10 @@ export async function prepareInjection(
   code: AppCode,
   imports: readonly NestModuleImport[],
   controllers: readonly AnyClass[],
-): Promise<AnyClass[]> {
-  const classes = new AppClasses(code, await loadInjectionList(code))
+  policies: readonly AnyClass[] = [],
+  list?: InjectionList,
+): Promise<PreparedInjection> {
+  const classes = new AppClasses(code, list ?? (await loadInjectionList(code)))
   const modules = await readNestModules(imports)
   const problems: string[] = []
   const providers = new Set<AnyClass>()
@@ -83,13 +106,20 @@ export async function prepareInjection(
   }
 
   for (const controller of controllers) await visit(controller, true)
+  for (const policy of policies) {
+    if (!modules.visible.has(policy)) providers.add(policy)
+    await visit(policy, true)
+  }
   // Classes in the app's own Nest modules may be plain classes too. Their needs stay the module's.
   for (const created of modules.classes) {
     if (await classes.isAppClass(created)) await visit(created, false)
   }
 
   if (problems.length > 0) throw new InjectionError([...new Set(problems)])
-  return [...providers]
+  return {
+    providers: [...providers],
+    methodParameters: (target, method) => classes.methodParameters(target, method),
+  }
 }
 
 interface Need {
@@ -105,6 +135,8 @@ interface Need {
 class AppClasses {
   /** Class name -> the classes in the list with that name. */
   private readonly byName = new Map<string, ClassRecord[]>()
+  /** Class name -> the method records of classes with that name. */
+  private readonly methodsByName = new Map<string, MethodRecord[]>()
   /** Classes the list names as needed (app classes, also those without a constructor). */
   private readonly appClasses = new Set<unknown>()
 
@@ -117,6 +149,43 @@ class AppClasses {
       sameName.push(record)
       this.byName.set(record.className, sameName)
     }
+    for (const record of list.methods) {
+      const sameName = this.methodsByName.get(record.className) ?? []
+      sameName.push(record)
+      this.methodsByName.set(record.className, sameName)
+    }
+  }
+
+  /** A method's parameters, from the first class (going up to parents) that declares it. */
+  async methodParameters(target: AnyClass, method: string): Promise<MethodParameter[] | undefined> {
+    for (
+      let current: unknown = target;
+      typeof current === 'function' && current !== Function.prototype;
+      current = Object.getPrototypeOf(current)
+    ) {
+      const prototype = (current as AnyClass).prototype as object | undefined
+      if (prototype === undefined || !Object.hasOwn(prototype, method)) continue
+      for (const record of this.methodsByName.get((current as AnyClass).name) ?? []) {
+        if (record.method !== method) continue
+        const loaded = await this.loadFromFile(record.file, record.exportName)
+        if (loaded.value !== current) continue
+        const parameters: MethodParameter[] = []
+        for (const parameter of record.parameters) {
+          const type =
+            parameter.type === undefined
+              ? undefined
+              : (await this.loadFromFile(parameter.type.file, parameter.type.exportName)).value
+          parameters.push({
+            name: parameter.name,
+            optional: parameter.optional === true,
+            type: typeof type === 'function' ? (type as AnyClass) : undefined,
+          })
+        }
+        return parameters
+      }
+      return undefined
+    }
+    return undefined
   }
 
   /**
@@ -209,23 +278,40 @@ class AppClasses {
     }
   }
 
-  /** Imports an app file (the compiled `.js`, or the `.ts` source in tests) and gets one export. */
-  private async loadFromFile(file: string, exportName: string) {
-    const path = join(this.code.directory, file.replace(/\.(m|c)?tsx?$/, this.code.extension))
-    let exports: Record<string, unknown>
-    try {
-      exports = await import(pathToFileURL(path).href)
-    } catch (error) {
-      if ((error as { code?: string }).code !== 'ERR_MODULE_NOT_FOUND') throw error
-      return { problem: `${file} is missing from the compiled code. Run \`marg build\` again.` }
-    }
-    const value = exports[exportName]
-    return typeof value === 'function'
-      ? { value }
-      : {
-          problem: `${file} does not export the class \`${exportName}\`. Run \`marg build\` again.`,
-        }
+  private loadFromFile(file: string, exportName: string) {
+    return loadAppClass(this.code, file, exportName)
   }
+}
+
+/**
+ * Imports an app file the list names (the compiled `.js`, or the `.ts` source in tests) and gets
+ * one exported class, or why it can't. @internal
+ */
+export async function loadAppClass(
+  code: AppCode,
+  file: string,
+  exportName: string,
+): Promise<{ value?: unknown; problem?: string }> {
+  const path = join(code.directory, file.replace(/\.(m|c)?tsx?$/, code.extension))
+  let exports: Record<string, unknown>
+  try {
+    exports = await import(pathToFileURL(path).href)
+  } catch (error) {
+    if ((error as { code?: string }).code !== 'ERR_MODULE_NOT_FOUND') throw error
+    return { problem: `${file} is missing from the compiled code. Run \`marg build\` again.` }
+  }
+  const value = exports[exportName]
+  return typeof value === 'function'
+    ? { value }
+    : {
+        problem: `${file} does not export the class \`${exportName}\`. Run \`marg build\` again.`,
+      }
+}
+
+/** Imports a class from a package the way the app sees it, or `undefined`. @internal */
+export async function loadPackageClass(code: AppCode, specifier: string, exportName: string) {
+  const value = (await importPackage(code, specifier))?.[exportName]
+  return typeof value === 'function' ? value : undefined
 }
 
 /** Imports a package the way the app sees it (from the app's folder when Marg can't see it). */

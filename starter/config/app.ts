@@ -5,4 +5,6 @@ export default defineConfig((env) => ({
   env: env.string('APP_ENV', 'production'),
   debug: env.boolean('APP_DEBUG', false),
   port: env.integer('PORT', 3000),
+  /** Signs the session cookies. `marg new` sets it; make a new one with `marg key:generate`. */
+  key: env.string('APP_KEY'),
 }))

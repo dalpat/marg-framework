@@ -1,16 +1,23 @@
 /** marg/cli: The marg command: new, serve, build, make:*, migrate, db:*. */
 import { build } from './build.js'
 import { margVersion } from './marg-package.js'
-import { createNewApp, type NewAppDatabase, newAppDatabases } from './new-app.js'
+import {
+  createNewApp,
+  type NewAppAuth,
+  type NewAppDatabase,
+  newAppAuths,
+  newAppDatabases,
+} from './new-app.js'
 import { serve } from './serve.js'
 
 const help = `Marg ${margVersion()}
 
 Usage:
-  marg new <name> [--git] [--no-install] [--database=sqlite]
+  marg new <name> [--git] [--no-install] [--database=sqlite] [--auth=api]
                                            create a new app in the folder <name>
   marg serve                               run the app (backend only), restart on changes
   marg build                               compile the app to dist/ for production
+  marg key:generate [--show] [--force]     set a new APP_KEY in .env (it signs cookies)
 
 Database:
   marg make:migration <name> [--create=<table>] [--table=<table>]
@@ -26,10 +33,15 @@ Database:
   marg make:seeder <name>                  create a seeder in database/seeders
   marg make:factory <name>                 create a factory in database/factories
 
+Auth:
+  marg auth:prune-tokens [--hours=24]      delete API tokens that expired more than <hours> ago
+
 Options for new:
   --git                  create a git repo with a first commit
   --no-install           do not install the packages
   --database=<driver>    sqlite (default), pgsql, mysql or mariadb
+  --auth=<kit>           api (default): register, login, logout, /api/user and API tokens,
+                         as code in the app; none: only the core (build your own)
 
 --seed: run the seeders after the migrations (database/seeders/DatabaseSeeder).
 --check (db:types): write nothing; fail when database/types.ts does not match the migrations.
@@ -50,10 +62,15 @@ export async function main(args: readonly string[]): Promise<number> {
     switch (command) {
       case 'new': {
         const [name] = values
-        const unknown = unknownFlags('--git', '--no-install', '--database')
+        const unknown = unknownFlags('--git', '--no-install', '--database', '--auth')
         const database = option('database') ?? 'sqlite'
         if (!newAppDatabases.includes(database as NewAppDatabase)) {
           console.error(`--database must be one of: ${newAppDatabases.join(', ')}\n`)
+          return 1
+        }
+        const auth = option('auth') ?? 'api'
+        if (!newAppAuths.includes(auth as NewAppAuth)) {
+          console.error(`--auth must be one of: ${newAppAuths.join(', ')}\n`)
           return 1
         }
         if (name === undefined || unknown.length > 0) return usageError(unknown)
@@ -63,8 +80,35 @@ export async function main(args: readonly string[]): Promise<number> {
           git: flags.includes('--git'),
           install: !flags.includes('--no-install'),
           database: database as NewAppDatabase,
+          auth: auth as NewAppAuth,
         })
         return 0
+      }
+      case 'key:generate': {
+        const unknown = unknownFlags('--show', '--force')
+        if (values.length > 0 || unknown.length > 0) return usageError([...values, ...unknown])
+        const { keyGenerate } = await import('./key.js')
+        return keyGenerate({
+          appFolder: process.cwd(),
+          show: flags.includes('--show'),
+          force: flags.includes('--force'),
+        })
+      }
+      case 'auth:prune-tokens': {
+        const unknown = unknownFlags('--hours')
+        if (values.length > 0 || unknown.length > 0) return usageError([...values, ...unknown])
+        const hours = option('hours')
+        if (hours !== undefined && !/^\d+$/.test(hours)) {
+          console.error('--hours must be a whole number, like --hours=24')
+          return 1
+        }
+        const { useTypeScriptSource } = await import('./app-source.js')
+        useTypeScriptSource()
+        const { pruneTokens } = await import('./database.js')
+        return await pruneTokens({
+          appFolder: process.cwd(),
+          ...(hours === undefined ? {} : { hours: Number(hours) }),
+        })
       }
       case 'serve':
         await serve(process.cwd())

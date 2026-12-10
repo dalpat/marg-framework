@@ -1,6 +1,20 @@
-import { Delete, Get, Controller as NestController, Patch, Post, Put } from '@nestjs/common'
-import { CONTROLLER_WATERMARK } from '@nestjs/common/constants.js'
-import type { ControllerClass, HttpMethod, RouteDefinition } from '../http/route.js'
+import {
+  type CanActivate,
+  Delete,
+  Get,
+  Controller as NestController,
+  Patch,
+  Post,
+  Put,
+} from '@nestjs/common'
+import { CONTROLLER_WATERMARK, GUARDS_METADATA } from '@nestjs/common/constants.js'
+import { RequireAuthentication, RequireGuest } from '../auth/request-auth.js'
+import type {
+  ControllerClass,
+  HttpMethod,
+  RouteDefinition,
+  RouteMiddleware,
+} from '../http/route.js'
 
 /** Nest's own method decorators, one per HTTP method. */
 const nestMethodDecorators = {
@@ -10,6 +24,15 @@ const nestMethodDecorators = {
   PATCH: Patch,
   DELETE: Delete,
 } satisfies Record<HttpMethod, (path: string[]) => MethodDecorator>
+
+/** Each route middleware is a Nest guard. */
+const middlewareGuards: Record<RouteMiddleware, CanActivate> = {
+  auth: new RequireAuthentication(),
+  guest: new RequireGuest(),
+}
+
+/** The guards a method had before Marg added route middleware (its own `@UseGuards()`). */
+const ownGuards = new WeakMap<object, unknown[]>()
 
 /** Controllers that Marg itself decorated, so a second start (for example in tests) is fine. */
 const decoratedByMarg = new WeakSet<ControllerClass>()
@@ -55,8 +78,37 @@ export function applyRoutesToControllers(routes: readonly RouteDefinition[]) {
       const descriptor = findMethod(controller, action)
       const paths = actionRoutes.map((route) => route.path)
       nestMethodDecorators[method](paths)(controller.prototype, action, descriptor)
+      useMiddleware(controller, action, descriptor, actionRoutes)
     }
   }
+}
+
+/**
+ * Route middleware becomes Nest guards on the method (before the method's own `@UseGuards()`), as
+ * if the method had `@UseGuards(…)` written. Starting again (tests) sets them again, not twice.
+ */
+function useMiddleware(
+  controller: ControllerClass,
+  action: string,
+  descriptor: PropertyDescriptor,
+  routes: readonly RouteDefinition[],
+) {
+  const names = (route: RouteDefinition) => [...new Set(route.middleware)].join(', ')
+  const first = routes[0] as RouteDefinition
+  const different = routes.find((route) => names(route) !== names(first))
+  if (different !== undefined) {
+    throw new Error(
+      `${controller.name}.${action}() is used by routes with different middleware ` +
+        `(${first.path}: [${names(first)}], ${different.path}: [${names(different)}]). ` +
+        'Give each its own controller method.',
+    )
+  }
+  const method = descriptor.value as object
+  if (!ownGuards.has(method)) {
+    ownGuards.set(method, [...(Reflect.getMetadata(GUARDS_METADATA, method) ?? [])])
+  }
+  const guards = [...new Set(first.middleware)].map((name) => middlewareGuards[name])
+  Reflect.defineMetadata(GUARDS_METADATA, [...guards, ...(ownGuards.get(method) ?? [])], method)
 }
 
 function findMethod(controller: ControllerClass, action: string) {

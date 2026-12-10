@@ -1,8 +1,8 @@
 /**
- * Type-check speed with a big schema: 300 tables × 25 columns, 300 models (each with relations)
- * and 600 model queries, like the 300-table case of docs/research/KYSELY.md (4.4 s with raw Kysely
- * queries on TypeScript 7). Models only know their own table, so they should add little on top of
- * reading the schema.
+ * Type-check speed with a big schema: 300 tables × 25 columns, 300 models (each with relations
+ * and a policy), 600 model queries and 600 policy checks, like the 300-table case of
+ * docs/research/KYSELY.md (4.4 s with raw Kysely queries on TypeScript 7). Models only know their
+ * own table (and policy), so they should add little on top of reading the schema.
  */
 import { spawnSync } from 'node:child_process'
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
@@ -70,7 +70,11 @@ function modelsFile() {
   for (let table = 0; table < tables; table += 1) {
     const parent = table === 0 ? tables - 1 : table - 1
     const child = (table + 1) % tables
-    lines.push(`export class M${table} extends Model<'t${table}'> {`)
+    // Each model names its policy in its extends line; the policy takes the model.
+    lines.push(`export class P${table} {`)
+    lines.push(`  view(_user: object, model: M${table}) { return model.id > 0 }`)
+    lines.push('  create(_user: object) { return true }', '}')
+    lines.push(`export class M${table} extends Model<'t${table}', P${table}> {`)
     lines.push(`  parent() { return this.belongsTo(M${parent}, 'parentId') }`)
     lines.push(`  children() { return this.hasMany(M${child}, 'parentId') }`)
     lines.push(`  scopeLive(query: Query<M${table}>) { return query.where('published', true) }`)
@@ -80,13 +84,14 @@ function modelsFile() {
 }
 
 function queriesFile() {
-  const lines = ["import * as models from './models.js'", '']
+  const lines = ["import { can } from 'marg/auth'", "import * as models from './models.js'", '']
   for (let table = 0; table < tables; table += 1) {
     lines.push(
       `export async function run${table}() {`,
       `  const a = await models.M${table}.query().where('col0', 'x').where('published', true).orderBy('col1').take(5).get()`,
       `  const b = await models.M${table}.query().with('parent', 'children.parent').live().whereIn('id', [1, 2]).first()`,
-      '  return [a[0]?.col3, b?.parent?.col1, b?.children[0]?.parent?.createdAt]',
+      `  const checks = [await can('create', models.M${table}), b !== null && (await can('view', b))]`,
+      '  return [a[0]?.col3, b?.parent?.col1, b?.children[0]?.parent?.createdAt, checks]',
       '}',
     )
   }
@@ -140,7 +145,8 @@ test('type checks stay fast with 300 tables, 300 models and 600 model queries', 
     `Type check (TypeScript ${process.env.npm_package_devDependencies_typescript ?? '7'}), ` +
       `${tables} tables × ${columns} columns: schema only ${schemaOnly.seconds.toFixed(1)} s; ` +
       `with marg/orm and one model ${oneModel.seconds.toFixed(1)} s; ` +
-      `with ${tables} models and ${tables * 2} model queries ${withQueries.seconds.toFixed(1)} s.`,
+      `with ${tables} models, ${tables * 2} model queries and ${tables * 2} policy checks ` +
+      `${withQueries.seconds.toFixed(1)} s.`,
   )
   // KYSELY.md: 4.4 s for this size with raw Kysely queries. Models should stay well under it.
   expect(withQueries.seconds).toBeLessThan(oneModel.seconds + 6)

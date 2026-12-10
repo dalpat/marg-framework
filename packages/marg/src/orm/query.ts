@@ -298,12 +298,15 @@ export class ModelQuery<M extends AnyModel, B extends AnyModel = M> {
    */
   async paginate(perPage = 15, page?: number): Promise<Paginator<M>> {
     const size = wholeNumber(perPage, 'paginate', 1)
-    const requested = page ?? Number(currentRequest()?.query.page ?? 1)
+    const request = currentRequest()
+    const requested = page ?? Number(request?.query.page ?? 1)
     const current = Number.isInteger(requested) && requested > 0 ? requested : 1
     const total = await this.count()
     const info = await this.info()
     const rows = await this.select(info, { limit: size, offset: (current - 1) * size }).execute()
-    return new Paginator(await this.hydrateRows(info, rows), total, size, current)
+    const location =
+      request === undefined ? undefined : { origin: request.origin, url: request.url }
+    return new Paginator(await this.hydrateRows(info, rows), total, size, current, location)
   }
 
   /** Changes every matching row (no models are read). Returns how many rows changed. */

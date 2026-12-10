@@ -156,6 +156,17 @@ export class Schema {
     const blueprint = new Blueprint(table)
     define(blueprint)
     const commands = blueprint.commands()
+    for (const command of commands) {
+      if (
+        (command.kind === 'addColumn' || command.kind === 'changeColumn') &&
+        command.column.primary === true
+      ) {
+        throw new MigrationError(
+          `The column '${command.column.name}' can only be the primary key when the table is ` +
+            `created: use .primary() in schema.create('${table}', …).`,
+        )
+      }
+    }
     if (this.family === 'sqlite') {
       await alterSqliteTable(this.db, table, commands)
       return
