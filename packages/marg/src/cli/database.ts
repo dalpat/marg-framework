@@ -1,14 +1,16 @@
 /**
  * The database commands: `make:migration`, `migrate`, `migrate:status`, `migrate:rollback`,
- * `migrate:fresh` and `db:types`. They work like Laravel's `artisan` commands.
+ * `migrate:fresh`, `db:types`, `db:seed`, `make:seeder` and `make:factory`. They work like
+ * Laravel's `artisan` commands.
  */
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join, relative } from 'node:path'
 import { createInterface } from 'node:readline/promises'
+import { pathToFileURL } from 'node:url'
 import type { AnyKysely } from '../db/schema.js'
 import type { ConnectionSettings } from '../db/settings.js'
+import { tableForClass } from '../orm/naming.js'
 import { type CommandApp, loadCommandApp } from './app-source.js'
-import { databaseChanged } from './database-changed.js'
 
 export interface DatabaseCommandOptions {
   /** The app folder (where the command runs). */
@@ -24,8 +26,13 @@ export interface DatabaseCommandOptions {
   readonly force?: boolean
 }
 
+/** `--seed`: run the seeders after the migrations. */
+export interface SeedOption {
+  readonly seed?: boolean
+}
+
 /** `marg migrate`: runs the migrations that have not run yet. Returns the exit code. */
-export async function migrate(options: DatabaseCommandOptions): Promise<number> {
+export async function migrate(options: DatabaseCommandOptions & SeedOption): Promise<number> {
   const { log, app } = await prepare(options, 'migrate')
   if (!(await confirmInProduction(app, options))) return 1
   return withDatabase(app, options, { offerToCreate: true }, async (db, settings) => {
@@ -35,7 +42,7 @@ export async function migrate(options: DatabaseCommandOptions): Promise<number> 
       migrator.migrate(report),
     )
     if (ran.length === 0) log('\n  Nothing to migrate.\n')
-    else databaseChanged(app.folder)
+    if (options.seed === true) return seed(app, log, undefined)
     return 0
   })
 }
@@ -83,13 +90,12 @@ export async function migrateRollback(
       ),
     )
     if (rolledBack.length === 0) log('\n  Nothing to roll back.\n')
-    else databaseChanged(app.folder)
     return 0
   })
 }
 
-/** `marg migrate:fresh`: drops every table, then runs every migration. */
-export async function migrateFresh(options: DatabaseCommandOptions): Promise<number> {
+/** `marg migrate:fresh`: drops every table, then runs every migration (`--seed`: then seeds). */
+export async function migrateFresh(options: DatabaseCommandOptions & SeedOption): Promise<number> {
   const { log, app } = await prepare(options, 'migrate:fresh')
   if (!(await confirmInProduction(app, options))) return 1
   return withDatabase(app, options, { offerToCreate: true }, async (db, settings) => {
@@ -100,27 +106,131 @@ export async function migrateFresh(options: DatabaseCommandOptions): Promise<num
     log('\n  Dropping all tables.\n')
     log(line(`${dropped.length} table(s)`, `${milliseconds(performance.now() - started)} DONE`))
     await runningMigrations(log, 'Running migrations.', (report) => migrator.migrate(report))
-    databaseChanged(app.folder)
+    if (options.seed === true) return seed(app, log, undefined)
     return 0
   })
 }
 
-/** `marg db:types`: reads the database and writes `database/types.ts`. */
-export async function databaseTypes(options: DatabaseCommandOptions): Promise<number> {
+/**
+ * `marg db:seed [name]`: runs `database/seeders/DatabaseSeeder` (or the seeder named), in one
+ * transaction: if a seeder fails, nothing it wrote stays.
+ */
+export async function databaseSeed(
+  options: DatabaseCommandOptions & { readonly name?: string },
+): Promise<number> {
+  const { log, app } = await prepare(options, 'db:seed')
+  if (!(await confirmInProduction(app, options))) return 1
+  return withDatabase(app, options, { offerToCreate: false }, () => seed(app, log, options.name))
+}
+
+export interface DatabaseTypesOptions extends DatabaseCommandOptions {
+  /** `--from-database`: read a live database instead of the migrations. */
+  readonly fromDatabase?: boolean
+  /** `--check`: write nothing; fail when `database/types.ts` does not match the migrations. */
+  readonly check?: boolean
+}
+
+/**
+ * `marg db:types`: replays the migrations in memory (no database needed) and writes
+ * `database/types.ts`. `--from-database` reads a live database instead; `--check` only compares.
+ */
+export async function databaseTypes(options: DatabaseTypesOptions): Promise<number> {
   const { log, app } = await prepare(options, 'db:types')
-  return withDatabase(app, options, { offerToCreate: false }, async (db, settings) => {
-    const { generateTypes, typesFile } = await import('../db/types-file.js')
-    const text = await generateTypes(db, settings.driver)
-    const file = join(app.folder, typesFile)
+  const { typesFile } = await import('../db/types-file.js')
+  const file = join(app.folder, typesFile)
+  const write = (text: string, from: string) => {
     if (existsSync(file) && readFileSync(file, 'utf8') === text) {
       log(`${typesFile} is up to date.`)
       return 0
     }
     mkdirSync(dirname(file), { recursive: true })
     writeFileSync(file, text)
-    log(`Wrote ${typesFile} from the ${settings.driver} database.`)
+    log(`Wrote ${typesFile} from ${from}.`)
     return 0
+  }
+
+  if (options.fromDatabase === true) {
+    return withDatabase(app, options, { offerToCreate: false }, async (db, settings) => {
+      const { generateTypes } = await import('../db/types-file.js')
+      return write(await generateTypes(db, settings.driver), `the ${settings.driver} database`)
+    })
+  }
+  if (options.check === true) {
+    const problem = await typesProblem(app, log)
+    if (problem === undefined) return 0
+    log(problem)
+    return 1
+  }
+  const { text } = await typesFromMigrations(app, log)
+  return write(text, 'the migrations')
+}
+
+/**
+ * `marg db:types --check` and `marg build`: `undefined` when `database/types.ts` matches the
+ * migrations, else a short message that says what differs and what to run. A file read from a
+ * database (`--from-database`) is not compared: the migrations can't say what it should be.
+ */
+export async function typesProblem(
+  app: CommandApp,
+  log: (line: string) => void,
+): Promise<string | undefined> {
+  const { isFromDatabase, typesDifferences, typesFile } = await import('../db/types-file.js')
+  const file = join(app.folder, typesFile)
+  const { tables, text } = await typesFromMigrations(app, log)
+  if (!existsSync(file)) {
+    return `${typesFile} does not exist. Run \`marg db:types\`, then commit it.`
+  }
+  const existing = readFileSync(file, 'utf8')
+  if (isFromDatabase(existing)) {
+    log(
+      `${typesFile} was read from a database (\`marg db:types --from-database\`), so it is not ` +
+        'checked against the migrations.',
+    )
+    return undefined
+  }
+  if (existing === text) {
+    log(`${typesFile} matches the migrations.`)
+    return undefined
+  }
+  const differences = typesDifferences(existing, tables)
+  return [
+    `${typesFile} does not match the migrations:`,
+    ...(differences.length > 0
+      ? differences.map((difference) => `  ${difference}`)
+      : ['  the file differs (edited by hand?)']),
+    'Run `marg db:types`, then commit it.',
+  ].join('\n')
+}
+
+/** Replays the app's migrations and gives the tables and the text of `database/types.ts`. */
+async function typesFromMigrations(app: CommandApp, log: (line: string) => void) {
+  const { findMigrationFiles } = await import('../db/migrator.js')
+  const { replayMigrations } = await import('../db/replay.js')
+  const { renderMigrationTypes, typesFromMigrations: typeTables } = await import(
+    '../db/types-file.js'
+  )
+  const { loadedConfigToken } = await import('../core/config.js')
+  const { appCodeToken } = await import('../core/app-code.js')
+  const replay = await replayMigrations(findMigrationFiles(app.code), {
+    bind: (root) => {
+      root.bind(loadedConfigToken, app.config)
+      root.bind(appCodeToken, app.code)
+    },
   })
+  for (const warning of replay.warnings) log(`Warning: ${warning}`)
+  const tables = typeTables(replay.tables)
+  return { tables, text: renderMigrationTypes(tables) }
+}
+
+/**
+ * `marg build` runs this first: fails with the `--check` message when `database/types.ts` does
+ * not match the migrations (like a lock file check). Apps without `config/database.ts` pass.
+ */
+export async function checkTypesForBuild(appFolder: string, log: (line: string) => void) {
+  if (!existsSync(join(appFolder, 'config', 'database.ts'))) return
+  const app = await loadCommandApp(appFolder, 'build')
+  const problem = await typesProblem(app, log)
+  if (problem !== undefined) throw new Error(problem)
 }
 
 export interface MakeMigrationOptions {
@@ -178,6 +288,86 @@ export function makeMigration(options: MakeMigrationOptions): string {
   return file
 }
 
+export interface MakeFileOptions {
+  readonly appFolder: string
+  /** `PostSeeder`, or for a factory `PostFactory` (or `Post`). */
+  readonly name: string
+  readonly log?: (line: string) => void
+}
+
+/** `marg make:seeder PostSeeder`: writes `database/seeders/PostSeeder.ts`. Returns the file path. */
+export function makeSeeder(options: MakeFileOptions): string {
+  const name = className(options.name, 'make:seeder', 'PostSeeder')
+  return writeNewFile(options, join('database', 'seeders', `${name}.ts`), seederStub())
+}
+
+/**
+ * `marg make:factory PostFactory`: writes `database/factories/PostFactory.ts` for the model
+ * `src/models/Post.ts`. Returns the file path.
+ */
+export function makeFactory(options: MakeFileOptions): string {
+  const name = className(options.name, 'make:factory', 'PostFactory')
+  const model = name.replace(/Factory$/, '')
+  if (model === '') throw new Error('Give the factory a model name, like PostFactory.')
+  const file = join('database', 'factories', `${model}Factory.ts`)
+  const text = factoryStub(model, tableForClass(model))
+  if (!existsSync(join(options.appFolder, 'src', 'models', `${model}.ts`))) {
+    ;(options.log ?? console.log)(
+      `Note: there is no model src/models/${model}.ts yet. The factory imports it from there.`,
+    )
+  }
+  return writeNewFile(options, file, text)
+}
+
+function className(name: string, command: string, example: string) {
+  const trimmed = name.trim()
+  if (!/^[A-Z][A-Za-z0-9]*$/.test(trimmed)) {
+    throw new Error(`'${name}' cannot be a ${command} name. Use a class name, like ${example}.`)
+  }
+  return trimmed
+}
+
+function writeNewFile(options: MakeFileOptions, file: string, text: string) {
+  const log = options.log ?? console.log
+  if (!existsSync(join(options.appFolder, 'bootstrap', 'app.ts'))) {
+    throw new Error('Run this command inside a Marg app (a folder with bootstrap/app.ts).')
+  }
+  const path = join(options.appFolder, file)
+  if (existsSync(path)) throw new Error(`${file} already exists.`)
+  mkdirSync(dirname(path), { recursive: true })
+  writeFileSync(path, text)
+  log(`Created ${file}`)
+  return path
+}
+
+function seederStub() {
+  return `import { seeder } from 'marg/orm'
+
+export default seeder(async () => {
+  //
+})
+`
+}
+
+function factoryStub(model: string, table: string) {
+  return `import { factory } from 'marg/orm'
+import { ${model} } from '../../src/models/${model}.js'
+
+const ${model}Factory = factory(${model}, (fake) => ({
+  //
+}))
+
+export default ${model}Factory
+
+// Lets \`${model}.factory()\` know this factory's states.
+declare module 'marg/orm' {
+  interface ModelFactories {
+    ${table}: typeof ${model}Factory
+  }
+}
+`
+}
+
 // ----- Shared steps -----
 
 async function prepare(options: DatabaseCommandOptions, command: string) {
@@ -232,11 +422,73 @@ async function withDatabase(
     log(`Created: ${error.what.replace(/^The /, 'the ')}.`)
     db = await open()
   }
+  // Migrations and seeders may use models and `DB`: they get this connection.
+  const { startFacadeRoot, stopFacadeRoot } = await import('../core/facade.js')
+  const { loadedConfigToken } = await import('../core/config.js')
+  const { appCodeToken } = await import('../core/app-code.js')
+  const { DatabaseManager } = await import('../db/manager.js')
+  const facades = startFacadeRoot()
+  facades.bind(loadedConfigToken, app.config)
+  facades.bind(appCodeToken, app.code)
+  facades.bind(DatabaseManager, DatabaseManager.using(settings, db))
   try {
     return await work(db, settings)
   } finally {
+    stopFacadeRoot(facades)
     await db.destroy()
   }
+}
+
+/** Runs a seeder (by default `DatabaseSeeder`) in one transaction, printing each seeder. */
+async function seed(app: CommandApp, log: (line: string) => void, name: string | undefined) {
+  const { DB } = await import('../db/manager.js')
+  const { isSeeder, runSeeder } = await import('../orm/seeder.js')
+  const folder = join(app.code.directory, 'database', 'seeders')
+  const seederName = name ?? 'DatabaseSeeder'
+  const files = existsSync(folder)
+    ? readdirSync(folder).filter(
+        (file) => file.endsWith(app.code.extension) && !file.endsWith(`.d${app.code.extension}`),
+      )
+    : []
+  const file = files.find((candidate) => candidate === `${seederName}${app.code.extension}`)
+  if (file === undefined) {
+    const known = files.map((candidate) => candidate.slice(0, -app.code.extension.length))
+    throw new Error(
+      `There is no seeder database/seeders/${seederName}${app.code.extension}.` +
+        (known.length > 0 ? ` The seeders are: ${known.join(', ')}.` : '') +
+        ` Create one with \`marg make:seeder ${seederName}\`.`,
+    )
+  }
+
+  // Load every seeder file, so a seeder that calls another one can print its name.
+  const names = new Map<unknown, string>()
+  let wanted: unknown
+  for (const candidate of files) {
+    const exports: { default?: unknown } = await import(pathToFileURL(join(folder, candidate)).href)
+    const seederOfFile = exports.default
+    const fileName = candidate.slice(0, -app.code.extension.length)
+    if (!isSeeder(seederOfFile)) {
+      if (candidate === file) {
+        throw new Error(
+          `database/seeders/${candidate} must end with \`export default seeder(async () => { … })\` (from 'marg/orm').`,
+        )
+      }
+      continue
+    }
+    names.set(seederOfFile, fileName)
+    if (candidate === file) wanted = seederOfFile
+  }
+
+  log('\n  Seeding the database.\n')
+  await DB.transaction(() =>
+    runSeeder(wanted as Parameters<typeof runSeeder>[0], {
+      nameOf: (seeder) => names.get(seeder) ?? 'Seeder',
+      running: (seederName) => log(line(seederName, 'RUNNING')),
+      done: (seederName, time) => log(line(seederName, `${milliseconds(time)} DONE`)),
+    }),
+  )
+  log('')
+  return 0
 }
 
 /** In production (`APP_ENV=production`), commands that change the database ask first. */

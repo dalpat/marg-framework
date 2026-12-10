@@ -1,4 +1,4 @@
-/** marg/cli: The marg command: new, dev, serve, start, build, make:*, migrate. */
+/** marg/cli: The marg command: new, serve, build, make:*, migrate, db:*. */
 import { build } from './build.js'
 import { margVersion } from './marg-package.js'
 import { createNewApp, type NewAppDatabase, newAppDatabases } from './new-app.js'
@@ -15,18 +15,25 @@ Usage:
 Database:
   marg make:migration <name> [--create=<table>] [--table=<table>]
                                            create a migration in database/migrations
-  marg migrate [--force]                   run the migrations that have not run yet
+  marg migrate [--seed] [--force]          run the migrations that have not run yet
   marg migrate:status                      show which migrations ran
   marg migrate:rollback [--step=<n>] [--force]
                                            undo the last batch (or the last <n> migrations)
-  marg migrate:fresh [--force]             drop every table, then run every migration
-  marg db:types                            read the database and write database/types.ts
+  marg migrate:fresh [--seed] [--force]    drop every table, then run every migration
+  marg db:types [--check] [--from-database]
+                                           write database/types.ts from the migrations
+  marg db:seed [<name>] [--force]          run database/seeders/DatabaseSeeder (or <name>)
+  marg make:seeder <name>                  create a seeder in database/seeders
+  marg make:factory <name>                 create a factory in database/factories
 
 Options for new:
   --git                  create a git repo with a first commit
   --no-install           do not install the packages
   --database=<driver>    sqlite (default), pgsql, mysql or mariadb
 
+--seed: run the seeders after the migrations (database/seeders/DatabaseSeeder).
+--check (db:types): write nothing; fail when database/types.ts does not match the migrations.
+--from-database (db:types): read a live database instead (for migrations that run raw SQL).
 --force: no questions (runs in production, creates a missing database).`
 
 /** Runs the `marg` command with the given arguments. Returns the exit code. */
@@ -80,16 +87,33 @@ export async function main(args: readonly string[]): Promise<number> {
         })
         return 0
       }
+      case 'make:seeder':
+      case 'make:factory': {
+        const [name] = values
+        if (name === undefined || values.length > 1 || flags.length > 0) {
+          return usageError([...values.slice(1), ...flags])
+        }
+        const { makeSeeder, makeFactory } = await import('./database.js')
+        const make = command === 'make:seeder' ? makeSeeder : makeFactory
+        make({ appFolder: process.cwd(), name })
+        return 0
+      }
       case 'migrate':
       case 'migrate:status':
       case 'migrate:rollback':
       case 'migrate:fresh':
-      case 'db:types': {
+      case 'db:types':
+      case 'db:seed': {
         const unknown = unknownFlags(
           '--force',
           ...(command === 'migrate:rollback' ? ['--step'] : []),
+          ...(command === 'migrate' || command === 'migrate:fresh' ? ['--seed'] : []),
+          ...(command === 'db:types' ? ['--check', '--from-database'] : []),
         )
-        if (values.length > 0 || unknown.length > 0) return usageError([...values, ...unknown])
+        const allowedValues = command === 'db:seed' ? 1 : 0
+        if (values.length > allowedValues || unknown.length > 0) {
+          return usageError([...values.slice(allowedValues), ...unknown])
+        }
         const step = option('step')
         if (step !== undefined && !/^[1-9]\d*$/.test(step)) {
           console.error('--step must be a whole number, like --step=2')
@@ -100,10 +124,28 @@ export async function main(args: readonly string[]): Promise<number> {
         useTypeScriptSource()
         const commands = await import('./database.js')
         const options = { appFolder: process.cwd(), force: flags.includes('--force') }
-        if (command === 'migrate') return await commands.migrate(options)
+        const seed = flags.includes('--seed')
+        if (command === 'migrate') return await commands.migrate({ ...options, seed })
         if (command === 'migrate:status') return await commands.migrateStatus(options)
-        if (command === 'migrate:fresh') return await commands.migrateFresh(options)
-        if (command === 'db:types') return await commands.databaseTypes(options)
+        if (command === 'migrate:fresh') return await commands.migrateFresh({ ...options, seed })
+        if (command === 'db:types') {
+          if (flags.includes('--check') && flags.includes('--from-database')) {
+            console.error('Use --check or --from-database, not both.')
+            return 1
+          }
+          return await commands.databaseTypes({
+            ...options,
+            check: flags.includes('--check'),
+            fromDatabase: flags.includes('--from-database'),
+          })
+        }
+        if (command === 'db:seed') {
+          const [name] = values
+          return await commands.databaseSeed({
+            ...options,
+            ...(name === undefined ? {} : { name }),
+          })
+        }
         return await commands.migrateRollback({
           ...options,
           ...(step === undefined ? {} : { steps: Number(step) }),

@@ -61,6 +61,7 @@
     "build": "tsc --build && node scripts/copy-starter.js"
   },
   "devDependencies": {
+    "@faker-js/faker": "10.6.0",
     "@nestjs/common": "12.6.3",
     "@nestjs/config": "12.1.1",
     "@nestjs/core": "12.6.3",
@@ -81,17 +82,21 @@
     "@nestjs/config": "12.1.1",
     "@nestjs/core": "12.6.3",
     "@nestjs/platform-express": "12.6.3",
-    "reflect-metadata": "0.2.2",
-    "rxjs": "7.8.2",
     "better-sqlite3": "13.2.0",
     "mysql2": "3.26.3",
-    "pg": "8.23.1"
+    "pg": "8.23.1",
+    "reflect-metadata": "0.2.2",
+    "rxjs": "7.8.2",
+    "@faker-js/faker": "10.6.0"
   },
   "dependencies": {
     "kysely": "0.29.9",
     "oxc-parser": "0.162.0"
   },
   "peerDependenciesMeta": {
+    "@faker-js/faker": {
+      "optional": true
+    },
     "better-sqlite3": {
       "optional": true
     },

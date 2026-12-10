@@ -1,10 +1,17 @@
 import { type ChildProcess, spawn } from 'node:child_process'
-import { existsSync, readFileSync, rmSync, unwatchFile, watchFile } from 'node:fs'
+import {
+  existsSync,
+  type FSWatcher,
+  readFileSync,
+  rmSync,
+  unwatchFile,
+  watch,
+  watchFile,
+} from 'node:fs'
 import { createRequire } from 'node:module'
 import { dirname, join } from 'node:path'
 import { createInterface } from 'node:readline'
 import { stripVTControlCharacters } from 'node:util'
-import { databaseChangedFile } from './database-changed.js'
 
 /** The folder the TypeScript compiler writes to (`outDir` in the app's tsconfig.json). */
 export const outputFolder = 'dist'
@@ -54,20 +61,17 @@ export async function serve(appFolder: string) {
     }
   })
 
-  // database/types.ts follows the database: Marg runs `db:types` now, after migrations ran (from
-  // any terminal: `marg migrate` touches a file that is watched here) and after .env changed
-  // (another database). A changed types.ts makes the compiler run again, which restarts the app.
-  const databaseTypes = new DatabaseTypes(appFolder)
+  // database/types.ts follows the migrations: Marg runs `db:types` now and whenever a file in
+  // database/migrations/ is added, changed or removed (no database needed, even before
+  // `marg migrate`). A changed types.ts makes the compiler run again, which restarts the app.
+  const { isFromDatabase } = await import('../db/types-file.js')
+  const databaseTypes = new DatabaseTypes(appFolder, isFromDatabase)
   databaseTypes.run()
-  const changedFile = databaseChangedFile(appFolder)
-  watchFile(changedFile, { interval: 500 }, (now, before) => {
-    if (now.mtimeMs !== before.mtimeMs && now.mtimeMs !== 0) databaseTypes.run()
-  })
+  const migrations = watchMigrations(appFolder, () => databaseTypes.run())
 
   // The compiler does not watch .env, so Marg does (like `artisan serve`): a change restarts the app.
   const envFile = join(appFolder, '.env')
   watchFile(envFile, { interval: 500 }, () => {
-    databaseTypes.run()
     if (!compiled) return
     clearTimeout(restartTimer)
     restartTimer = setTimeout(() => app.restart(), 200)
@@ -79,7 +83,7 @@ export async function serve(appFolder: string) {
       if (stopping) return
       stopping = true
       unwatchFile(envFile)
-      unwatchFile(changedFile)
+      migrations.close()
       await databaseTypes.stop()
       clearTimeout(restartTimer)
       compiler.kill()
@@ -150,19 +154,59 @@ class AppProcess {
 }
 
 /**
- * Runs `marg db:types` in its own process (so it reads the current .env), one run at a time. A
- * request during a run makes one more run after it.
+ * Calls `changed` (once, shortly after a burst of events) when a file in `database/migrations/`
+ * is added, changed or removed, also when the folder itself is made later. Returns the watcher
+ * to close.
+ */
+export function watchMigrations(appFolder: string, changed: () => void): { close(): void } {
+  const databaseFolder = join(appFolder, 'database')
+  if (!existsSync(databaseFolder)) return { close() {} }
+  let timer: NodeJS.Timeout | undefined
+  let watcher: FSWatcher
+  try {
+    watcher = watch(databaseFolder, { recursive: true }, (_event, file) => {
+      const name = typeof file === 'string' ? file.replaceAll('\\', '/') : ''
+      if (name !== 'migrations' && !name.startsWith('migrations/')) return
+      clearTimeout(timer)
+      timer = setTimeout(changed, 100)
+    })
+  } catch {
+    return { close() {} }
+  }
+  return {
+    close() {
+      clearTimeout(timer)
+      watcher.close()
+    },
+  }
+}
+
+/**
+ * Runs `marg db:types` in its own process (so the migration files are read fresh), one run at a
+ * time. A request during a run makes one more run after it. A types.ts read from a database
+ * (`--from-database`) is left alone: the migrations can't say what it should be.
  */
 class DatabaseTypes {
   private running: ChildProcess | undefined
   private again = false
   private stopped = false
 
-  constructor(private readonly appFolder: string) {}
+  constructor(
+    private readonly appFolder: string,
+    private readonly isFromDatabase: (text: string) => boolean,
+  ) {}
 
   run() {
     // Only apps with a database (config/database.ts) have types to write.
     if (this.stopped || !existsSync(join(this.appFolder, 'config', 'database.ts'))) return
+    const typesFile = join(this.appFolder, 'database', 'types.ts')
+    if (existsSync(typesFile) && this.isFromDatabase(readFileSync(typesFile, 'utf8'))) {
+      console.log(
+        'database/types.ts was read from a database (`marg db:types --from-database`), so ' +
+          '`marg serve` does not update it. After `marg migrate`, run `marg db:types --from-database`.',
+      )
+      return
+    }
     if (this.running !== undefined) {
       this.again = true
       return

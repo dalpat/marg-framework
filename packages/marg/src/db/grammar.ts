@@ -25,8 +25,9 @@ export function columnType(column: ColumnState, family: SqlFamily): string {
     case 'boolean':
       return family === 'pgsql' ? 'boolean' : 'tinyint(1)'
     case 'decimal':
+      // SQLite keeps the declared size, so models know the digits after the point.
       return family === 'sqlite'
-        ? 'numeric'
+        ? `numeric(${positive(column, column.precision)}, ${column.scale ?? 2})`
         : `decimal(${positive(column, column.precision)}, ${column.scale ?? 2})${unsigned}`
     case 'date':
       return 'date'
@@ -39,7 +40,8 @@ export function columnType(column: ColumnState, family: SqlFamily): string {
         family
       ]
     case 'json':
-      return family === 'sqlite' ? 'text' : 'json'
+      // SQLite has no JSON type, but keeps the declared name, so models know to parse the text.
+      return 'json'
   }
 }
 

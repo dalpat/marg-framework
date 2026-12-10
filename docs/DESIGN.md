@@ -278,15 +278,46 @@ await user.posts().create({ title: 'Hello world', body: '...' })
 
 - **Names are typed.** `'published'` and `'author'` are checked by TypeScript. A typo is an editor error.
 
+### Writing, casts, seeders and factories (decided 2026-12-10)
+
+Checked against Laravel PHP, Rust and Go.
+
+- **No `fillable` / `guarded` lists** (like Laravel Rust and Go). Only validated input is written: `Post.create(request.validated())` (step 6). Writes list their fields, so nothing extra slips in.
+- **Casts are automatic** from the column types the migrations created (like Rust and Go, where the field type does the work): `boolean` columns read as `true`/`false` even on SQLite, date/time columns as `Date`, `json` columns as objects. Decimals read as exact text (`'10.50'`). There is no `casts` list on the model for now.
+- **Seeders and factories, Laravel style** (all three versions have them):
+
+  ```ts
+  // database/factories/UserFactory.ts
+  export default factory(User, (fake) => ({
+    name: fake.person.fullName(),
+    email: fake.internet.email(),
+  }))
+
+  // database/seeders/DatabaseSeeder.ts
+  export default seeder(async () => {
+    await User.factory().count(10).create()
+  })
+  ```
+
+  ```bash
+  marg db:seed
+  marg migrate:fresh --seed
+  ```
+
+  Fake data comes from `@faker-js/faker`.
+- **Not yet:** soft deletes (only Laravel PHP has them) and `make:model` (step 12).
+
 ### Where types come from
 
-- **The real database is the source of truth**, like in Laravel, where migrations decide the columns.
-- `marg db:types` reads the database and writes **`database/types.ts`** (generated, never edited by hand).
-- The file is **committed to git**, so CI can type-check without a database.
-- `marg dev` runs `db:types` automatically after migrations run, so you rarely type it yourself.
+- **The migrations are the single source of truth for types** (decided 2026-12-10). `marg db:types` replays the migration files in memory, with no database, and writes **`database/types.ts`** (generated, never edited by hand). The same migrations always give the same file, on every machine and for every database.
+- The file is **committed to git**, like a lock file, so teammates and CI can type-check without a database. It only changes when a migration changes.
+- `marg serve` regenerates it as soon as a migration file changes (even before `migrate` runs), so you rarely type `db:types` yourself.
 - `marg migrate` **does not** generate types. It only creates and changes tables.
+- **Stale check:** `marg db:types --check` (and `marg build`) fail when `types.ts` does not match the migrations, like a lock file check in CI.
+- **A table missing from `types.ts`** gives a readable type error: "Table 'posts' is not in database/types.ts. Run: marg db:types".
+- **Raw SQL in a migration** can't be replayed. Marg warns, and `marg db:types --from-database` reads a live database instead.
 - **Types are checked per table.** Inside, the model layer uses its own `Model<'posts'>` types, not Kysely's big all-tables type. Tests showed this stays fast even with 1,000 tables ([research/KYSELY.md](research/KYSELY.md#test-results-2026-12-05)).
-- **Casts** on a model can change a type. For example, SQLite stores booleans as `0`/`1`, and a `boolean` cast makes the type `boolean`.
+- **Casts are automatic** from the column types (see below). An optional `casts` list on the model is left out for now: it couldn't change the TypeScript type correctly, and Laravel Rust and Go don't have one either.
 - **No hidden queries.** A relation is only available after you load it with `.with(...)`.
   `.with('author')` changes the result type, so `post.author` only exists after loading.
 - **Relations load like Laravel:** one extra query per relation.
@@ -328,7 +359,7 @@ const rows = await DB.kysely().selectFrom('posts').select(['id', 'title']).execu
   - The starter installs all three drivers (`better-sqlite3`, `pg`, `mysql2`), so nothing needs installing when you switch.
   - `config/database.ts` reads `DB_CONNECTION` (default `sqlite`), then either `DATABASE_URL` or the parts `DB_HOST`, `DB_PORT`, `DB_DATABASE`, `DB_USERNAME`, `DB_PASSWORD`, with Laravel's defaults (`127.0.0.1`, 5432 / 3306).
   - `marg migrate` creates the tables in the new database. If the database (or the SQLite file) does not exist, it asks to create it, like Laravel.
-  - `marg serve` re-runs `db:types` after migrations, so `database/types.ts` follows the new database.
+  - Types come from the migrations, so switching databases does not change `database/types.ts`.
   - If the database can't be reached, start-up and `migrate` show a clear message naming the host and the `.env` keys to check.
 
 ```bash
@@ -529,7 +560,7 @@ marg make:migration create_posts_table
 
 marg migrate                 run migrations: create and change tables in the database (like `artisan migrate`), nothing else
 marg migrate:rollback        undo the last migrations (uses `down`)
-marg db:types                read the database and write database/types.ts
+marg db:types                build database/types.ts from the migration files (--check, --from-database)
 marg route:list              show all routes
 marg api:client              generate the typed API client
 marg test                    run the tests
@@ -652,6 +683,8 @@ docs/                   framework docs (shipped inside the package too)
 - Name: **Marg** (Hindi for "the path, the way"). CLI `marg`.
 - Packaging: **one npm package, `marg`**, like Laravel ships one package in PHP, Rust and Go. Parts are imported as `marg/<part>` (section 17).
 - Query builder: **Kysely** (see [research/KYSELY.md](research/KYSELY.md)).
+- Types (2026-12-10): **built from the migration files**, not a live database; committed; `marg serve` regenerates on migration changes; `db:types --check` and `marg build` catch stale types; `migrate` stays pure; clear error for a missing table; no model `casts` list for now (section 9).
+- Models (2026-12-10): **no fillable/guarded lists** (only validated input is written), **automatic casts** from column types, **seeders and factories** Laravel style with `db:seed` and `migrate:fresh --seed` (section 9).
 - Database (2026-12-10): **keep `down` and `migrate:rollback`** (Laravel PHP has them; Laravel Rust and Go dropped them on purpose); **switching databases is one line in `.env`**: all three drivers in the starter, `DB_CONNECTION` + `DATABASE_URL` or `DB_*` parts with Laravel's defaults (section 9).
 - `marg migrate` **only runs migrations**: it creates and changes tables, like `artisan migrate`. It does not generate code.
 - Model types **come from the database** via `marg db:types` → `database/types.ts` (committed). Models have no field list (section 9).

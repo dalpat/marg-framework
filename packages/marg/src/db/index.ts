@@ -7,6 +7,7 @@ export {
   ForeignIdColumnDefinition,
   ForeignKeyDefinition,
 } from './blueprint.js'
+export type { ColumnCast } from './columns.js'
 export {
   DatabaseConfigError,
   DatabaseConnectionError,
@@ -14,7 +15,7 @@ export {
   MigrationError,
   MissingDatabaseError,
 } from './errors.js'
-export type { DatabaseTables } from './manager.js'
+export type { DatabaseCasts, DatabaseTables, TransactionOptions } from './manager.js'
 export { DatabaseManager, DB } from './manager.js'
 export type { Migration, MigrationDefinition } from './migration.js'
 export { migration } from './migration.js'

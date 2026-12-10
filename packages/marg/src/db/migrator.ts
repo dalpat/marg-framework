@@ -1,4 +1,4 @@
-import { existsSync, readdirSync } from 'node:fs'
+import { existsSync, readdirSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { sql } from 'kysely'
@@ -6,6 +6,7 @@ import type { AppCode } from '../core/discovery.js'
 import { DatabaseError, MigrationError } from './errors.js'
 import { isMigration, type Migration } from './migration.js'
 import { type AnyKysely, Schema, tableExists } from './schema.js'
+import { runInScope } from './scope.js'
 import { type ConnectionSettings, type SqlFamily, sqlFamily } from './settings.js'
 
 /** The table that remembers which migrations ran, and in which batch (like Laravel). */
@@ -104,7 +105,7 @@ export class Migrator {
       for (const { file, migration } of loaded) {
         const started = performance.now()
         await this.inTransaction(connection, file.name, 'up', async () => {
-          await runStep(migration, 'up', connection, this.settings)
+          await this.runStep(migration, 'up', connection)
           await connection
             .insertInto(migrationsTable)
             .values({ migration: file.name, batch })
@@ -148,7 +149,7 @@ export class Migrator {
         const migration = await loadMigration(file)
         const started = performance.now()
         await this.inTransaction(connection, file.name, 'down', async () => {
-          await runStep(migration, 'down', connection, this.settings)
+          await this.runStep(migration, 'down', connection)
           await connection
             .deleteFrom(migrationsTable)
             .where('migration', '=', row.migration)
@@ -182,6 +183,26 @@ export class Migrator {
       }
       return tables
     })
+  }
+
+  /**
+   * Runs one side of a migration. Models and `DB` used inside it go to the migration's own
+   * connection (and transaction), so data changes are undone with the table changes.
+   */
+  private async runStep(migration: Migration, direction: 'up' | 'down', connection: AnyKysely) {
+    const schema = new Schema(connection, this.settings.driver)
+    await runInScope(
+      {
+        owner: this.db,
+        db: connection,
+        inTransaction: this.family !== 'mysql',
+        tablesMayChange: true,
+      },
+      async () => {
+        await migration[direction](schema)
+        await schema.settle()
+      },
+    )
   }
 
   private async ranMigrations(db: AnyKysely): Promise<MigrationRow[]> {
@@ -302,22 +323,15 @@ export class Migrator {
 /** Any 64-bit number works; the same one for every Marg app (Kysely uses one too). */
 const advisoryLockKey = 7_316_022_412_055_731
 
-async function runStep(
-  migration: Migration,
-  direction: 'up' | 'down',
-  connection: AnyKysely,
-  settings: ConnectionSettings,
-) {
-  const schema = new Schema(connection, settings.driver)
-  await migration[direction](schema)
-  await schema.settle()
-}
-
-async function loadMigration(file: MigrationFile): Promise<Migration> {
+/** Imports a migration file and checks that it exports a migration. @internal */
+export async function loadMigration(file: MigrationFile): Promise<Migration> {
   if (file.migration !== undefined) return file.migration
   let exports: { default?: unknown }
   try {
-    exports = await import(pathToFileURL(file.path).href)
+    // The file's time and size in the URL: a process that loads it again after it changed (a
+    // test, a long-running tool) gets the new version, not the one Node already loaded.
+    const { mtimeMs, size } = statSync(file.path)
+    exports = await import(`${pathToFileURL(file.path).href}?version=${mtimeMs}-${size}`)
   } catch (error) {
     const code = (error as { code?: string }).code
     const hint =

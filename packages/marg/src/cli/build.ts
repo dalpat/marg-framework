@@ -4,14 +4,22 @@ import { join, relative } from 'node:path'
 import { findTypeScriptCompiler, outputFolder } from './serve.js'
 
 /**
- * `marg build`: compiles the app to `dist/` with its TypeScript compiler, then saves the
- * constructor types of its classes in `dist/bootstrap/cache/injection.json`. Production starts
- * from that list and never reads (or parses) the source.
+ * `marg build`: checks that `database/types.ts` matches the migrations (like a lock file check),
+ * compiles the app to `dist/` with its TypeScript compiler, then saves the constructor types of
+ * its classes in `dist/bootstrap/cache/injection.json`. Production starts from that list and
+ * never reads (or parses) the source.
  */
 export async function build(appFolder: string, log: (line: string) => void = console.log) {
   if (!existsSync(join(appFolder, 'bootstrap', 'app.ts'))) {
     throw new Error('Run `marg build` inside a Marg app (a folder with bootstrap/app.ts).')
   }
+
+  // Like a lock file check: database/types.ts must match the migrations.
+  const { useTypeScriptSource } = await import('./app-source.js')
+  useTypeScriptSource()
+  const { checkTypesForBuild } = await import('./database.js')
+  await checkTypesForBuild(appFolder, log)
+
   const typescriptCompiler = findTypeScriptCompiler(appFolder)
 
   // Start clean, so files deleted from src/ do not live on in dist/.

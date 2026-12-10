@@ -84,10 +84,10 @@ test('schema.create on SQLite: unique columns get a unique index (droppable late
       '"views" integer default 0 not null, ' +
       '"likes" integer default 0 not null, ' +
       '"published" tinyint(1) default 0 not null, ' +
-      '"price" numeric, ' +
+      '"price" numeric(10, 2), ' +
       '"published_on" date, ' +
       '"archived_at" datetime, ' +
-      '"meta" text, ' +
+      '"meta" json, ' +
       '"created_at" datetime, ' +
       '"updated_at" datetime, ' +
       'constraint "posts_user_id_foreign" foreign key ("user_id") references "users" ("id") on delete cascade)',

@@ -10,12 +10,14 @@ import { ExpressAdapter } from '@nestjs/platform-express'
 import { DatabaseManager } from '../db/manager.js'
 import type { ControllerClass } from '../http/route.js'
 import { isMargApp, type MargApp } from './app.js'
+import { appCodeToken } from './app-code.js'
 import { findAppFolder, loadEnvFile } from './app-folder.js'
 import { type LoadedConfig, loadConfig, loadedConfigToken } from './config.js'
 import { type AppCode, findControllers, loadRoutes } from './discovery.js'
 import { startFacadeRoot, stopFacadeRoot } from './facade.js'
 import { prepareInjection } from './injection.js'
 import { applyRoutesToControllers, makeNestController } from './nest-routes.js'
+import { trackRequests } from './request-context.js'
 
 export interface StartOptions {
   /** The port to listen on. Default: `Config.app.port` (`PORT` in `.env`, else 3000). Use 0 for any free port. */
@@ -52,6 +54,7 @@ export async function startApp(
   const config = await loadConfig(code)
   const facades = startFacadeRoot()
   facades.bind(loadedConfigToken, config)
+  facades.bind(appCodeToken, code)
   let database: DatabaseManager | undefined
 
   try {
@@ -82,6 +85,8 @@ export async function startApp(
       },
     )
     facades.useContainer(nest)
+    // Marg's parts can see the request being handled (`paginate()` reads `?page=`).
+    nest.use(trackRequests)
     // `config` is what `Config` gives: `config.app.port` is `Config.app.port`.
     await nest.listen(options.port ?? config.app.port)
 

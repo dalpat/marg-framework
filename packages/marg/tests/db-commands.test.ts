@@ -11,7 +11,6 @@ import {
   migrateRollback,
   migrateStatus,
 } from '../src/cli/database.js'
-import { databaseChangedFile } from '../src/cli/database-changed.js'
 import { openDatabase } from '../src/db/connect.js'
 import { DatabaseConnectionError } from '../src/db/errors.js'
 import { settingsFor } from './db-helpers.js'
@@ -121,8 +120,8 @@ test('migrate creates a missing SQLite file (no terminal: the default answer, ye
     '\n  Running migrations.\n',
     expect.stringMatching(/^ {2}0001_01_01_000000_create_users_table \.+ [\d.]+ms DONE$/),
   ])
-  // `marg serve` watches this file to run db:types.
-  expect(existsSync(databaseChangedFile(appFolder))).toBe(true)
+  // `marg migrate` only changes the database: it writes no types.
+  expect(output.some((line) => line.includes('types.ts'))).toBe(false)
 
   output = []
   expect(await migrate({ appFolder, log })).toBe(0)
@@ -193,28 +192,34 @@ test('in production, commands that change the database ask first (no terminal: n
   expect(existsSync(join(appFolder, 'database/database.sqlite'))).toBe(true)
 })
 
-test('db:types writes database/types.ts from the database; the starter ships the same file', async () => {
-  await migrate({ appFolder, log: () => {} })
+test('db:types writes database/types.ts from the migrations, with no database; the starter ships the same file', async () => {
   const shipped = readFileSync(join(appFolder, 'database/types.ts'), 'utf8')
   rmSync(join(appFolder, 'database/types.ts'))
 
   expect(await databaseTypes({ appFolder, log })).toBe(0)
+  expect(output).toEqual(['Wrote database/types.ts from the migrations.'])
+  expect(existsSync(join(appFolder, 'database/database.sqlite'))).toBe(false)
   const written = readFileSync(join(appFolder, 'database/types.ts'), 'utf8')
-  expect(written).toBe(`// The tables of the database (sqlite), as \`marg db:types\` read them.
-// Generated: do not edit. Run \`marg db:types\` after changing the database (\`marg serve\`
-// does it for you after migrations). Names are the database names (snake_case).
+  expect(
+    written,
+  ).toBe(`// The tables of the app, from the migrations in database/migrations (\`marg db:types\`).
+// Generated: do not edit, and commit it. \`marg serve\` updates it when a migration changes;
+// \`marg db:types --check\` fails when it is out of date. Names are the database names (snake_case).
 
 import type { Generated } from 'marg/db'
+
+/** A Date on PostgreSQL, MySQL and MariaDB; text on SQLite. Models give a Date. */
+export type Timestamp = Date | string
 
 export interface UsersTable {
   id: Generated<number>
   name: string
   email: string
-  email_verified_at: string | null
+  email_verified_at: Timestamp | null
   password: string
   remember_token: string | null
-  created_at: string | null
-  updated_at: string | null
+  created_at: Timestamp | null
+  updated_at: Timestamp | null
 }
 
 /** Every table, by name. */
@@ -222,8 +227,18 @@ export interface DB {
   users: UsersTable
 }
 
+/** The columns models cast: to boolean, to Date (date), from JSON (json), to exact text (decimal). */
+export interface Casts {
+  users: {
+    email_verified_at: 'date'
+    created_at: 'date'
+    updated_at: 'date'
+  }
+}
+
 declare module 'marg/db' {
   interface DatabaseTables extends DB {}
+  interface DatabaseCasts extends Casts {}
 }
 `)
   expect(shipped).toBe(written)
@@ -233,10 +248,27 @@ declare module 'marg/db' {
   expect(output).toEqual(['database/types.ts is up to date.'])
 })
 
-test('db:types before the database exists says how to create it', async () => {
-  await expect(databaseTypes({ appFolder, log })).rejects.toThrow(
+test('db:types --from-database before the database exists says how to create it', async () => {
+  await expect(databaseTypes({ appFolder, log, fromDatabase: true })).rejects.toThrow(
     'The SQLite database file database/database.sqlite does not exist yet. Run `marg migrate` to create it.',
   )
+})
+
+test('db:types --from-database reads the live database, and --check leaves that file alone', async () => {
+  await migrate({ appFolder, log: () => {} })
+  expect(await databaseTypes({ appFolder, log, fromDatabase: true })).toBe(0)
+  expect(output).toEqual(['Wrote database/types.ts from the sqlite database.'])
+  const types = readFileSync(join(appFolder, 'database/types.ts'), 'utf8')
+  expect(types.split('\n')[0]).toBe(
+    '// The tables of the database (sqlite), as `marg db:types --from-database` read them.',
+  )
+  expect(types).toContain('  email_verified_at: string | null\n')
+
+  output = []
+  expect(await databaseTypes({ appFolder, log, check: true })).toBe(0)
+  expect(output).toEqual([
+    'database/types.ts was read from a database (`marg db:types --from-database`), so it is not checked against the migrations.',
+  ])
 })
 
 test('an unreachable database gives a clear message naming the host and the .env keys', async () => {
@@ -264,7 +296,7 @@ for (const [driver, url] of [
   ['mysql', process.env.MARG_TEST_MYSQL_URL],
 ] as const) {
   test.skipIf(!url)(
-    `${driver}: migrate creates a missing database, then db:types reads it`,
+    `${driver}: migrate creates a missing database, then db:types --from-database reads it`,
     async () => {
       const name = `marg_created_${process.pid}_${Math.random().toString(36).slice(2, 8)}`
       const serverUrl = new URL(url as string)
@@ -273,7 +305,7 @@ for (const [driver, url] of [
       try {
         expect(await migrate({ appFolder, log, force: true })).toBe(0)
         expect(output[0]).toMatch(/^Created: the (PostgreSQL|MySQL) database 'marg_created_/)
-        await databaseTypes({ appFolder, log })
+        await databaseTypes({ appFolder, log, fromDatabase: true })
         const types = readFileSync(join(appFolder, 'database/types.ts'), 'utf8')
         expect(types).toContain(`// The tables of the database (${driver}),`)
         expect(types).toContain('  email_verified_at: Timestamp | null\n')
