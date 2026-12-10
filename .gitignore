@@ -14,3 +14,6 @@ spikes/**/cases/
 
 # Built copy of starter/ inside the package
 packages/marg/starter/
+
+# Test fixture apps keep their .env in the repo
+!packages/marg/tests/fixtures/*/.env

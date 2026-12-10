@@ -4,16 +4,19 @@ import type { AddressInfo } from 'node:net'
 import { dirname, extname, join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { type INestApplication, Module } from '@nestjs/common'
+import { ConfigModule } from '@nestjs/config'
 import { NestFactory } from '@nestjs/core'
 import { ExpressAdapter } from '@nestjs/platform-express'
 import type { ControllerClass } from '../http/route.js'
 import { isMargApp, type MargApp } from './app.js'
+import { type LoadedConfig, loadConfig, loadedConfigToken } from './config.js'
 import { type AppCode, findControllers, loadRoutes } from './discovery.js'
+import { startFacadeRoot, stopFacadeRoot } from './facade.js'
 import { assertInjectable } from './injection-check.js'
 import { applyRoutesToControllers, makeNestController } from './nest-routes.js'
 
 export interface StartOptions {
-  /** The port to listen on. Default: `PORT` from `.env`, else 3000. Use 0 for any free port. */
+  /** The port to listen on. Default: `Config.app.port` (`PORT` in `.env`, else 3000). Use 0 for any free port. */
   readonly port?: number
   /** Show Nest's start-up logs. Default: true. */
   readonly logs?: boolean
@@ -42,37 +45,68 @@ export async function startApp(
   const code: AppCode = { directory: dirname(dirname(file)), extension: extname(file) }
   loadEnvFile(code.directory)
 
-  const app = await loadBootstrapFile(file)
-  const routes = await loadRoutes(code)
-  applyRoutesToControllers(routes)
+  // Config comes first, so `Config` works everywhere in the app, even at the top of a file.
+  const config = await loadConfig(code)
+  const facades = startFacadeRoot()
+  facades.bind(loadedConfigToken, config)
 
-  const controllers = unique([
-    ...routes.map((route) => route.controller),
-    ...(await findControllers(code)),
-  ])
-  assertInjectable(controllers)
-  for (const controller of controllers) makeNestController(controller)
+  try {
+    const app = await loadBootstrapFile(file)
+    const routes = await loadRoutes(code)
+    applyRoutesToControllers(routes)
 
-  const nest = await NestFactory.create(
-    generatedAppModule(app, controllers),
-    new ExpressAdapter(),
-    {
-      abortOnError: false,
-      ...(options.logs === false ? { logger: false } : {}),
-    },
-  )
-  await nest.listen(options.port ?? portFromEnv())
+    const controllers = unique([
+      ...routes.map((route) => route.controller),
+      ...(await findControllers(code)),
+    ])
+    assertInjectable(controllers)
+    for (const controller of controllers) makeNestController(controller)
 
-  const { port } = nest.getHttpServer().address() as AddressInfo
-  return { url: `http://localhost:${port}`, nest, close: () => nest.close() }
+    const nest = await NestFactory.create(
+      generatedAppModule(app, controllers, config),
+      new ExpressAdapter(),
+      {
+        abortOnError: false,
+        ...(options.logs === false ? { logger: false } : {}),
+      },
+    )
+    facades.useContainer(nest)
+    // `config` is what `Config` gives: `config.app.port` is `Config.app.port`.
+    await nest.listen(options.port ?? config.app.port)
+
+    const { port } = nest.getHttpServer().address() as AddressInfo
+    return {
+      url: `http://localhost:${port}`,
+      nest,
+      close: async () => {
+        try {
+          await nest.close()
+        } finally {
+          stopFacadeRoot(facades)
+        }
+      },
+    }
+  } catch (error) {
+    stopFacadeRoot(facades)
+    throw error
+  }
 }
 
 /** The one Nest module Marg builds for the app. You never write it yourself. */
-function generatedAppModule(app: MargApp, controllers: readonly ControllerClass[]) {
+function generatedAppModule(
+  app: MargApp,
+  controllers: readonly ControllerClass[],
+  config: LoadedConfig,
+) {
   class GeneratedAppModule {}
-  Module({ imports: [...(app.options.imports ?? [])], controllers: [...controllers] })(
-    GeneratedAppModule,
-  )
+  Module({
+    imports: [
+      // Nest's own config system gets the same values, so `configService.get('app.name')` works.
+      ConfigModule.forRoot({ isGlobal: true, ignoreEnvFile: true, load: [() => config] }),
+      ...(app.options.imports ?? []),
+    ],
+    controllers: [...controllers],
+  })(GeneratedAppModule)
   return GeneratedAppModule
 }
 
@@ -97,14 +131,6 @@ function loadEnvFile(codeDirectory: string) {
     }
     if (dirname(folder) === folder) return
   }
-}
-
-function portFromEnv() {
-  const port = Number(process.env.PORT ?? 3000)
-  if (!Number.isInteger(port) || port < 0) {
-    throw new Error(`PORT in .env must be a number, but it is '${process.env.PORT}'.`)
-  }
-  return port
 }
 
 function unique<Item>(items: readonly Item[]) {

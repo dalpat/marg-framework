@@ -3,5 +3,15 @@ import 'reflect-metadata'
 
 export type { AppOptions, MargApp, NestModuleImport } from './app.js'
 export { createApp } from './app.js'
+export type {
+  ConfigFile,
+  ConfigFiles,
+  ConfigFilesIn,
+  FrameworkConfig,
+  LoadedConfig,
+  ReadonlyDeep,
+} from './config.js'
+export { Config, defineConfig } from './config.js'
+export type { Env } from './env.js'
 export type { RunningApp, StartOptions } from './start-app.js'
 export { startApp } from './start-app.js'

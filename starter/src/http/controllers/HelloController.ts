@@ -1,6 +1,4 @@
-import { Controller } from 'marg/http'
-
-export class HelloController extends Controller {
+export class HelloController {
   index() {
     return { message: 'Hello from Marg' }
   }

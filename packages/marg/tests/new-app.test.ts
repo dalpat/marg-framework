@@ -29,6 +29,8 @@ test('marg new creates the app from the starter', () => {
     'tsconfig.json',
     'bootstrap/app.ts',
     'routes/api.ts',
+    'config/app.ts',
+    'config/index.ts',
     'src/http/controllers/HelloController.ts',
     '.env.example',
     '.env',
@@ -40,6 +42,7 @@ test('marg new creates the app from the starter', () => {
   }
   expect(readFileSync(join(appFolder, 'CLAUDE.md'), 'utf8').trim()).toBe('@AGENTS.md')
   expect(readFileSync(join(appFolder, '.env'), 'utf8')).toContain('PORT=3000')
+  expect(readFileSync(join(appFolder, '.env'), 'utf8')).toContain('APP_NAME=Marg')
 
   const packageJson = JSON.parse(readFileSync(join(appFolder, 'package.json'), 'utf8'))
   expect(packageJson.name).toBe('my-app')

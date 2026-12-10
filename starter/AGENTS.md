@@ -11,12 +11,14 @@ pnpm install            # install packages
 pnpm exec tsc --noEmit  # type check
 ```
 
-The app listens on `PORT` from `.env` (default 3000).
+The app listens on `PORT` from `.env` (default 3000). `marg serve` restarts when `.env` changes.
 
 ## Where things go
 
 ```
 bootstrap/app.ts            the app: `export default createApp()` (add extra Nest modules in `imports`)
+config/                     config, one file per topic (config/app.ts is `Config.app`)
+config/index.ts             lists every config file, so `Config` is typed
 routes/api.ts               API routes; every path here starts with /api
 routes/web.ts               (optional) routes with no prefix
 src/http/controllers/       controllers, one class per file, named like PostController
@@ -27,14 +29,14 @@ src/http/controllers/       controllers, one class per file, named like PostCont
 1. Create `src/http/controllers/PostController.ts`:
 
    ```ts
-   import { Controller } from 'marg/http'
-
-   export class PostController extends Controller {
+   export class PostController {
      index() {
        return { posts: [] }
      }
    }
    ```
+
+   A controller is a plain class. Extending `Controller` from `marg/http` is optional.
 
 2. Add one line to `routes/api.ts`:
 
@@ -43,6 +45,41 @@ src/http/controllers/       controllers, one class per file, named like PostCont
    ```
 
 That is all: there is no Nest module to edit. Marg finds the controller and builds the module.
+
+## Config
+
+Values come from `.env` (copy `.env.example`). Real environment variables win over `.env`.
+
+1. Add a file, for example `config/services.ts`. Read `.env` only through the `env` argument:
+
+   ```ts
+   import { defineConfig } from 'marg/core'
+
+   export default defineConfig((env) => ({
+     stripe: {
+       key: env.require('STRIPE_KEY'), // required: the app does not start without it
+       timeoutSeconds: env.integer('STRIPE_TIMEOUT', 10),
+     },
+   }))
+   ```
+
+   Readers: `env.string`, `env.integer`, `env.number`, `env.boolean`, `env.list` (comma
+   separated), `env.require`. With a default the value is always set; without one it may be
+   `undefined`. An empty value counts as not set.
+
+2. Add one line to `config/index.ts` (this gives `Config.services` its types):
+
+   ```ts
+   export { default as services } from './services.js'
+   ```
+
+3. Read it anywhere: `import { Config } from 'marg/core'`, then `Config.services.stripe.key`.
+   Keys and values are typed (a typo is a TypeScript error), and config is read-only.
+
+- Bad or missing values stop the app at start-up with one list of every problem, for example
+  `PORT must be an integer, got 'abc'` or `STRIPE_KEY is required`.
+- There is no global `env()`: app code reads `Config`, never `process.env`.
+- Nest code can use `ConfigService` from `@nestjs/config`: `configService.get('app.name')`.
 
 ## Rules
 

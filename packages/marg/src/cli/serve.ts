@@ -1,5 +1,5 @@
 import { type ChildProcess, spawn } from 'node:child_process'
-import { existsSync, readFileSync, rmSync } from 'node:fs'
+import { existsSync, readFileSync, rmSync, unwatchFile, watchFile } from 'node:fs'
 import { createRequire } from 'node:module'
 import { dirname, join } from 'node:path'
 import { createInterface } from 'node:readline'
@@ -40,15 +40,25 @@ export async function serve(appFolder: string) {
   const app = new AppProcess(appFolder)
 
   let restartTimer: NodeJS.Timeout | undefined
+  let compiled = false
   createInterface({ input: compiler.stdout }).on('line', (line) => {
     console.log(line)
     const text = stripVTControlCharacters(line)
     // A new compile started: wait for it, and restart once after the last one.
     if (compileStarted.test(text)) clearTimeout(restartTimer)
     if (compileDone.test(text)) {
+      compiled = true
       clearTimeout(restartTimer)
       restartTimer = setTimeout(() => app.restart(), 200)
     }
+  })
+
+  // The compiler does not watch .env, so Marg does (like `artisan serve`): a change restarts the app.
+  const envFile = join(appFolder, '.env')
+  watchFile(envFile, { interval: 500 }, () => {
+    if (!compiled) return
+    clearTimeout(restartTimer)
+    restartTimer = setTimeout(() => app.restart(), 200)
   })
 
   await new Promise<void>((done) => {
@@ -56,6 +66,7 @@ export async function serve(appFolder: string) {
     const stop = async () => {
       if (stopping) return
       stopping = true
+      unwatchFile(envFile)
       clearTimeout(restartTimer)
       compiler.kill()
       await app.shutdown()

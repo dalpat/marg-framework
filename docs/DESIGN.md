@@ -187,12 +187,12 @@ constructor(private cache: CacheManager) {}
 
 ```ts
 @Injectable()
-export class PostController extends Controller {
-  constructor(private posts: PostService) {
-    super()
-  }
+export class PostController {
+  constructor(private posts: PostService) {}
 }
 ```
+
+**Extending `Controller` is optional** (decided 2026-12-10). A controller is a plain class, as in Nest. `marg/http` still has an empty `Controller` base class, like Laravel's, for people who want it.
 
 Marg checks this at start-up. A class with constructor parameters and no decorator stops the app with a clear message ("PostController … needs @Injectable()"), instead of silently getting `undefined`. A `resolve(Class)` helper (like Laravel's `resolve()`) may come later.
 
@@ -200,29 +200,41 @@ Marg checks this at start-up. A class with constructor parameters and no decorat
 
 ## 8. Config
 
-**The Laravel way, without fighting Nest.**
+**The Laravel way, without fighting Nest.** Decided 2026-12-09, after checking Laravel PHP, Rust and Go.
 
-- Config files live in `config/`, one file per topic. Values come from `.env`.
-- Under the hood, config is loaded into Nest's own config system (`@nestjs/config`). So Nest code that uses `ConfigService` still works.
+- **One file per topic in `config/`** (like Laravel PHP and Rust): `config/app.ts`, `config/database.ts`…
+- **Config files read `.env` through an `env` argument with typed readers** (like Laravel Rust and Go): `env.string`, `env.integer`, `env.boolean`, `env.require`. There is no global `env()`, so `.env` can only be read inside config files. PHP's "only call env() in config" rule is built in instead of just written in the docs.
+- **App code reads `Config.app.name`** (like Rust's `config.app.name` and Go's `config.From(r).App.Name`). Keys and values are typed, so a typo is an editor error.
+- **Types: one line per config file in `config/index.ts`** (like Laravel Rust's `mod` line): `export { default as services } from './services.js'`. Forgetting it stops start-up with the exact line to add.
+- **Bad or missing values stop the app at start-up**, with one clear list of every problem (like Rust and Go).
+- **No config cache step.** PHP needs `config:cache` because it reads files on every request. Marg loads config once at start-up, like Rust and Go.
+- **Only `.env` is read**, and real environment variables win over it. Config is read-only once loaded.
+- Under the hood, config is also loaded into Nest's own config system (`@nestjs/config`), so Nest code that uses `ConfigService` still works.
 
 ```ts
-// config/database.ts
-import { defineConfig, env } from 'marg/core'
+// config/app.ts
+import { defineConfig } from 'marg/core'
 
-export default defineConfig({
-  default: env('DB_CONNECTION', 'sqlite'),
-
-  connections: {
-    sqlite: { database: env('DB_DATABASE', 'database/database.sqlite') },
-    pgsql: { url: env('DATABASE_URL') },
-    mysql: { url: env('DATABASE_URL') },
-  },
-})
+export default defineConfig((env) => ({
+  name: env.string('APP_NAME', 'Marg'),
+  env: env.string('APP_ENV', 'production'),
+  debug: env.boolean('APP_DEBUG', false),
+  port: env.integer('PORT', 3000),
+}))
 ```
 
 ```ts
-// reading config: the key and the value are typed
-const connection = Config.get('database.default')
+// config/services.ts
+export default defineConfig((env) => ({
+  stripe: { key: env.require('STRIPE_KEY') }, // missing → the app does not start
+}))
+```
+
+```ts
+// anywhere in the app: typed, a typo is an editor error
+import { Config } from 'marg/core'
+
+const name = Config.app.name
 ```
 
 ---
@@ -398,7 +410,7 @@ API Resources decide **which fields go out as JSON**. They also give the typed A
 
 ```ts
 // src/http/controllers/PostController.ts
-export class PostController extends Controller {
+export class PostController {
   async index() {
     const posts = await Post.query().where('published', true).with('author').latest().paginate(20)
 
@@ -622,6 +634,7 @@ docs/                   framework docs (shipped inside the package too)
 
 ### Decided (moved from open questions)
 
+- Config (2026-12-09): **one file per topic**, **`env` argument with typed readers** (no global `env()`), **`Config.app.name`** to read, **start-up validation** listing every problem, **no cache step** (section 8).
 - Constructor injection (2026-12-09): **Nest's `@Injectable()`** on classes with constructor parameters, plus a **start-up check** with a clear error when it is missing (section 7).
 - Step 2 choices (2026-12-09): **Express** under Nest; route files reach Nest by **applying Nest decorators at startup**; `marg serve` uses **TS 7 compiler watch + Node restart** (Node's type stripping can't handle decorators or Nest's injection data); the **starter ships inside the `marg` package**.
 - Name: **Marg** (Hindi for "the path, the way"). CLI `marg`.

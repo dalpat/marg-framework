@@ -58,6 +58,7 @@
   },
   "devDependencies": {
     "@nestjs/common": "12.6.3",
+    "@nestjs/config": "12.1.1",
     "@nestjs/core": "12.6.3",
     "@nestjs/platform-express": "12.6.3",
     "reflect-metadata": "0.2.2",
@@ -68,6 +69,7 @@
   },
   "peerDependencies": {
     "@nestjs/common": "12.6.3",
+    "@nestjs/config": "12.1.1",
     "@nestjs/core": "12.6.3",
     "@nestjs/platform-express": "12.6.3",
     "reflect-metadata": "0.2.2",

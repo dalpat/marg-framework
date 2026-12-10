@@ -46,6 +46,13 @@ test('routes in routes/web.ts have no prefix', async () => {
   expect(await get('/')).toEqual({ status: 200, body: { page: 'home' } })
 })
 
+test('a plain class works as a controller: extending Controller is optional', async () => {
+  const { status, body } = await get('/api/plain')
+
+  expect(status).toBe(200)
+  expect(body).toMatchObject({ plain: true })
+})
+
 test('a Nest-style controller in src/http/controllers is found by the folder scan', async () => {
   expect(await get('/status')).toEqual({ status: 200, body: { status: 'ok' } })
 })

@@ -20,5 +20,5 @@
     "outDir": "dist",
     "sourceMap": true
   },
-  "include": ["bootstrap", "routes", "src"]
+  "include": ["bootstrap", "config", "routes", "src"]
 }
