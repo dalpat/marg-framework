@@ -20,6 +20,12 @@ export interface CacheTable {
   expiration: number
 }
 
+export interface CacheLocksTable {
+  key: string
+  owner: string
+  expiration: number
+}
+
 export interface PersonalAccessTokensTable {
   id: Generated<number>
   tokenable_type: string
@@ -56,6 +62,7 @@ export interface UsersTable {
 /** Every table, by name. */
 export interface DB {
   cache: CacheTable
+  cache_locks: CacheLocksTable
   personal_access_tokens: PersonalAccessTokensTable
   sessions: SessionsTable
   users: UsersTable

@@ -74,6 +74,8 @@ const kindTypes: Readonly<Record<ColumnKind, string>> = {
   unsignedBigInteger: 'number',
   string: 'string',
   text: 'string',
+  mediumText: 'string',
+  longText: 'string',
   boolean: 'Bool',
   decimal: 'Numeric',
   date: 'Timestamp',

@@ -19,13 +19,15 @@ pnpm test        # run tests (Vitest)
 pnpm lint        # lint and format check (Biome)
 ```
 
-The database tests always run on SQLite. To run them on PostgreSQL and MySQL too, start the
-throwaway databases in `docker-compose.yml` (local images only, ports 55432 and 53306):
+The database tests always run on SQLite (and the cache tests on the memory store). To run them
+on PostgreSQL, MySQL and Redis too, start the throwaway servers in `docker-compose.yml` (local
+images only, ports 55432, 53306 and 56379):
 
 ```bash
 docker compose up -d --wait
 MARG_TEST_PGSQL_URL=postgres://marg:secret@127.0.0.1:55432/marg_test \
-MARG_TEST_MYSQL_URL=mysql://root:secret@127.0.0.1:53306/marg_test pnpm test
+MARG_TEST_MYSQL_URL=mysql://root:secret@127.0.0.1:53306/marg_test \
+MARG_TEST_REDIS_URL=redis://127.0.0.1:56379 pnpm test
 docker compose down -v
 ```
 

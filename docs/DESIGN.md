@@ -199,6 +199,28 @@ export class PostController {
 
 ---
 
+### Cache and Log (decided 2026-12-10)
+
+Checked against Laravel PHP, Rust and Go.
+
+```ts
+await Cache.remember('posts', '10 minutes', () => Post.all())
+await Cache.put('key', value, '1 hour')
+await Cache.lock('reports', '10 seconds').run(async () => { … })
+
+Log.info('Order placed', { orderId: 42 })
+```
+
+- **Cache API** (all three Laravels): `get`, `put`, `add`, `remember`, `forever`, `rememberForever`, `has`, `pull`, `forget`, `flush`, `increment`, `decrement`, `many`, `putMany`, `Cache.store('redis')`, atomic `Cache.lock()`.
+- **Stores:** `database` (default, the `cache` table), `memory` (tests), `redis`. Set by `CACHE_STORE`.
+- **Lifetimes:** typed strings like `'10 minutes'` or `'1 hour'`, or seconds. `forever` is allowed (Laravel PHP has it).
+- **No cache tags** (only Laravel PHP has them, and not on the database store).
+- **Log:** `Log.debug/info/notice/warning/error/critical` with a context object. Settings only in `.env` (like Laravel Rust and Go): `LOG_LEVEL`, `LOG_FORMAT=text|json`, `LOG_CHANNEL=stderr|stdout|daily` (+ `LOG_DAILY_DAYS`).
+- **Every log line of a request carries a request id.** Server errors (5xx) are logged automatically.
+- **Same output as Nest's own `Logger`**, so Nest's logs and Marg's logs look the same.
+
+---
+
 ## 8. Config
 
 **The Laravel way, without fighting Nest.** Decided 2026-12-09, after checking Laravel PHP, Rust and Go.
@@ -711,6 +733,7 @@ docs/                   framework docs (shipped inside the package too)
 - Name: **Marg** (Hindi for "the path, the way"). CLI `marg`.
 - Packaging: **one npm package, `marg`**, like Laravel ships one package in PHP, Rust and Go. Parts are imported as `marg/<part>` (section 17).
 - Query builder: **Kysely** (see [research/KYSELY.md](research/KYSELY.md)).
+- Cache and Log (2026-12-10): stores **database** (default), **memory**, **redis**; lifetimes as typed strings (`'10 minutes'`) or seconds, `forever` allowed; atomic locks; no tags; `Log` configured by `.env` only (`LOG_LEVEL`, `LOG_FORMAT`, `LOG_CHANNEL`), request id on every line, 5xx logged, same output as Nest's `Logger` (section 7).
 - Auth (2026-12-10): **core always there** (`Auth` facade, database sessions, bcrypt, CSRF, Sanctum-style tokens, `auth` middleware with 401 JSON); **`marg new --auth=api` by default** (ready endpoints as app code), `--auth=none` for core only; verification, reset and social login after mail (section 13).
 - Responses (2026-12-10): **no resource classes** and **no generated API client** (frontend stays free; a client may come later as an optional add-on); paginator stays flat camelCase and gains page URLs (sections 11, 12).
 - Requests and policies (2026-12-10): **typed rule builder**, **only validated fields**, **required `authorize()`**, Laravel's **422 JSON**; policies linked in the model's **`extends Model<'posts', PostPolicy>`** line, **typed `await user.can('update', post)`**, async + injectable policies, per-policy and **app-wide `before()`**, **no gates** (section 10).

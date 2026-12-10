@@ -2,6 +2,7 @@ import { existsSync } from 'node:fs'
 import { readdir } from 'node:fs/promises'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
+import { type LogSettings, logSettingsProblems } from '../log/settings.js'
 import type { AppCode } from './discovery.js'
 import { createEnv, type Env, type EnvironmentVariables } from './env.js'
 import { createFacade } from './facade.js'
@@ -88,10 +89,34 @@ export interface FrameworkConfig {
   }
   cache: {
     /**
-     * `CACHE_LIMITER`, default `'database'`: where `RateLimiter` counts (`database`: the `cache`
-     * table; `memory`: this process only, for tests).
+     * `CACHE_STORE`: the store `Cache` uses: `database` (the `cache` table), `memory` (this
+     * process only; tests) or `redis`. Default `memory` (a new app's config/cache.ts: `database`).
      */
+    default: string
+    /** `CACHE_LIMITER`: the store `RateLimiter` counts in. Default: the `CACHE_STORE`. */
     limiter: string
+    /** `CACHE_PREFIX`: the start of every Redis key. Default: the app name, like `marg_cache_`. */
+    prefix: string
+    /** The Redis server: `REDIS_URL`, or `REDIS_HOST`, `REDIS_PORT`, `REDIS_USERNAME`, `REDIS_PASSWORD`, `REDIS_DB`. */
+    redis: {
+      url: string | undefined
+      host: string
+      port: number
+      username: string | undefined
+      password: string | undefined
+      database: number
+    }
+  }
+  /** Logging. From `.env` only: an app needs no config file for it. */
+  log: {
+    /** `LOG_LEVEL`: `debug`, `info`, `notice`, `warning`, `error`, … Default `debug` when `APP_ENV=local`, else `info`. */
+    level: string
+    /** `LOG_FORMAT`: `text` (default) or `json`. */
+    format: string
+    /** `LOG_CHANNEL`: `stderr` (default), `stdout` and/or `daily` (comma list). */
+    channels: string[]
+    /** `LOG_DAILY_DAYS`: daily files to keep (default 14). */
+    dailyDays: number
   }
 }
 
@@ -165,7 +190,25 @@ const frameworkDefaults: {
     rounds: (env) => env.integer('BCRYPT_ROUNDS', 12),
   },
   cache: {
-    limiter: (env) => env.string('CACHE_LIMITER', 'database'),
+    default: (env) => env.string('CACHE_STORE', 'memory'),
+    // Not set: the default store (filled in after the app's config/cache.ts is read).
+    limiter: (env) => env.string('CACHE_LIMITER'),
+    prefix: (env) => env.string('CACHE_PREFIX', `${slug(env.string('APP_NAME', 'Marg'))}_cache_`),
+    redis: (env) => ({
+      url: env.string('REDIS_URL'),
+      host: env.string('REDIS_HOST', '127.0.0.1'),
+      port: env.integer('REDIS_PORT', 6379),
+      username: env.string('REDIS_USERNAME'),
+      password: env.string('REDIS_PASSWORD'),
+      database: env.integer('REDIS_DB', 0),
+    }),
+  },
+  log: {
+    level: (env) =>
+      env.string('LOG_LEVEL', env.string('APP_ENV', 'production') === 'local' ? 'debug' : 'info'),
+    format: (env) => env.string('LOG_FORMAT', 'text'),
+    channels: (env) => env.list('LOG_CHANNEL', ['stderr']),
+    dailyDays: (env) => env.integer('LOG_DAILY_DAYS', 14),
   },
 }
 
@@ -213,7 +256,7 @@ export async function loadConfig(
     }
     config[section] = values
   }
-  const { app, hashing, cache } = config as Record<string, Record<string, unknown>>
+  const { app, hashing, cache, log } = config as Record<string, Record<string, unknown>>
   if (!isPort(app?.port)) {
     problems.push(
       `app.port must be an integer from 0 to 65535, got ${JSON.stringify(app?.port)} (config/app.ts)`,
@@ -225,11 +268,18 @@ export async function loadConfig(
       `hashing.rounds (BCRYPT_ROUNDS) must be an integer from 4 to 31, got ${JSON.stringify(rounds)}`,
     )
   }
-  if (cache?.limiter !== 'database' && cache?.limiter !== 'memory') {
-    problems.push(
-      `cache.limiter (CACHE_LIMITER) must be 'database' or 'memory', got ${JSON.stringify(cache?.limiter)}`,
-    )
+  if (cache !== undefined) cache.limiter ??= cache.default
+  for (const [key, variable] of [
+    ['default', 'CACHE_STORE'],
+    ['limiter', 'CACHE_LIMITER'],
+  ] as const) {
+    if (!cacheStores.includes(cache?.[key] as string)) {
+      problems.push(
+        `cache.${key} (${variable}) must be ${cacheStores.join(', ')}, got ${JSON.stringify(cache?.[key])}`,
+      )
+    }
   }
+  problems.push(...logSettingsProblems(log as Partial<LogSettings> | undefined))
 
   if (problems.length > 0) throw new ConfigError(unique(problems))
   return deepFreeze(config) as LoadedConfig
@@ -281,6 +331,19 @@ async function importConfigFiles(code: AppCode) {
     }
   }
   return { configFiles, problems }
+}
+
+/** The cache stores Marg has (`CACHE_STORE`). */
+const cacheStores = ['database', 'memory', 'redis']
+
+/** `My App` → `my_app`, like Laravel's `Str::slug($name, '_')`. */
+function slug(text: string) {
+  return (
+    text
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '_')
+      .replace(/^_+|_+$/g, '') || 'marg'
+  )
 }
 
 function isPort(value: unknown) {

@@ -28,12 +28,23 @@ import {
 export async function openDatabase(
   settings: ConnectionSettings,
   appFolder: string,
+  options: { onQuery?: (sql: string, milliseconds: number) => void } = {},
 ): Promise<AnyKysely> {
   if (settings.driver === 'sqlite' && settings.file !== ':memory:' && !existsSync(settings.file)) {
     throw missingDatabase(settings)
   }
   const dialect = await createDialect(settings, appFolder)
-  return new Kysely({ dialect: withClearErrors(dialect, settings) })
+  const { onQuery } = options
+  return new Kysely({
+    dialect: withClearErrors(dialect, settings),
+    ...(onQuery === undefined
+      ? {}
+      : {
+          log: (event) => {
+            if (event.level === 'query') onQuery(event.query.sql, event.queryDurationMillis)
+          },
+        }),
+  })
 }
 
 /** Connects once (`select 1`), so a wrong host or password shows up now, with a clear message. */

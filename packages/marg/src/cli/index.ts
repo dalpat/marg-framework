@@ -36,6 +36,10 @@ Database:
 Auth:
   marg auth:prune-tokens [--hours=24]      delete API tokens that expired more than <hours> ago
 
+Cache:
+  marg cache:clear [<store>]               remove every cache item and lock (default: CACHE_STORE)
+  marg cache:prune [<store>]               delete expired cache items and locks (database store)
+
 Options for new:
   --git                  create a git repo with a first commit
   --no-install           do not install the packages
@@ -108,6 +112,19 @@ export async function main(args: readonly string[]): Promise<number> {
         return await pruneTokens({
           appFolder: process.cwd(),
           ...(hours === undefined ? {} : { hours: Number(hours) }),
+        })
+      }
+      case 'cache:clear':
+      case 'cache:prune': {
+        if (values.length > 1 || flags.length > 0) return usageError([...values.slice(1), ...flags])
+        const { useTypeScriptSource } = await import('./app-source.js')
+        useTypeScriptSource()
+        const { cacheCommand } = await import('./database.js')
+        const [store] = values
+        return await cacheCommand({
+          appFolder: process.cwd(),
+          action: command === 'cache:clear' ? 'clear' : 'prune',
+          ...(store === undefined ? {} : { store }),
         })
       }
       case 'serve':

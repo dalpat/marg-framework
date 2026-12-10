@@ -3,7 +3,7 @@ import { existsSync } from 'node:fs'
 import type { AddressInfo } from 'node:net'
 import { dirname, extname, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { type INestApplication, Logger, Module, type Provider, type Type } from '@nestjs/common'
+import { type INestApplication, Module, type Provider, type Type } from '@nestjs/common'
 import { ConfigModule } from '@nestjs/config'
 import { APP_GUARD, APP_INTERCEPTOR, NestFactory } from '@nestjs/core'
 import { ExpressAdapter } from '@nestjs/platform-express'
@@ -16,13 +16,13 @@ import {
   type UserModelClass,
 } from '../auth/request-auth.js'
 import { readSessionSettings, Sessions } from '../auth/session.js'
-import {
-  DatabaseRateLimiterStore,
-  MemoryRateLimiterStore,
-  RateLimiterManager,
-} from '../cache/rate-limiter.js'
+import { RateLimiterManager } from '../cache/rate-limiter.js'
+import { CacheManager, type CacheStoreName } from '../cache/repository.js'
 import { DatabaseManager } from '../db/manager.js'
 import type { ControllerClass } from '../http/route.js'
+import { LogManager } from '../log/logger.js'
+import { NestLogger } from '../log/nest-logger.js'
+import { LogServerErrorsInterceptor } from '../log/server-errors.js'
 import { tableForClass } from '../orm/naming.js'
 import { isMargApp, type MargApp } from './app.js'
 import { appCodeToken } from './app-code.js'
@@ -46,7 +46,7 @@ import { trackRequests } from './request-context.js'
 export interface StartOptions {
   /** The port to listen on. Default: `Config.app.port` (`PORT` in `.env`, else 3000). Use 0 for any free port. */
   readonly port?: number
-  /** Show Nest's start-up logs. Default: true. */
+  /** Write log lines (`Log`, and Nest's own). Default: true. `false` keeps the app quiet (tests). */
   readonly logs?: boolean
 }
 
@@ -80,13 +80,24 @@ export async function startApp(
   const facades = startFacadeRoot()
   facades.bind(loadedConfigToken, config)
   facades.bind(appCodeToken, code)
+  // The logger is next, so everything after it (Nest's start-up lines too) is logged its way.
+  const logger = new LogManager(
+    options.logs === false ? { ...config.log, channels: [] } : config.log,
+    appFolder,
+  )
+  facades.bind(LogManager, logger)
   let database: DatabaseManager | undefined
+  let cache: CacheManager | undefined
 
   try {
     // Then the database: a wrong `.env` (or a server that is not running) stops start-up now,
     // with a clear message, instead of failing on the first request.
-    database = await connectDatabase(config, appFolder)
+    database = await connectDatabase(config, appFolder, logger)
     facades.bind(DatabaseManager, database)
+    // The cache: a Redis store connects now, so a wrong `.env` stops start-up too.
+    cache = new CacheManager(config.cache, database, appFolder)
+    facades.bind(CacheManager, cache)
+    await cache.connect([config.cache.default, config.cache.limiter])
 
     const app = await loadBootstrapFile(file)
     const routes = await loadRoutes(code)
@@ -107,9 +118,12 @@ export async function startApp(
     const { policies, links, unlinked } = await findPolicies(code, list)
     for (const { file, name } of unlinked) {
       const model = modelNameFor(name)
-      new Logger('Marg').warn(
+      logger.write(
+        'warning',
         `${file}: no model names ${name}, so it is never used. Name it in the extends line of ` +
           `the model it is for: \`class ${model} extends Model<'${tableForClass(model)}', ${name}>\`.`,
+        undefined,
+        'Marg',
       )
     }
 
@@ -140,14 +154,8 @@ export async function startApp(
       findUser: app.options.auth?.user,
     }
     facades.bind(authRuntimeToken, authRuntime)
-    facades.bind(
-      RateLimiterManager,
-      new RateLimiterManager(
-        config.cache.limiter === 'memory'
-          ? new MemoryRateLimiterStore()
-          : new DatabaseRateLimiterStore(),
-      ),
-    )
+    const rateLimiter = new RateLimiterManager(cache.store(config.cache.limiter as CacheStoreName))
+    facades.bind(RateLimiterManager, rateLimiter)
 
     const nest = await NestFactory.create(
       generatedAppModule(
@@ -156,17 +164,24 @@ export async function startApp(
         [
           ...injection.providers,
           databaseProvider(database),
+          // Constructor injection works for these too: `constructor(private cache: CacheManager)`.
+          { provide: CacheManager, useValue: cache },
+          { provide: RateLimiterManager, useValue: rateLimiter },
+          { provide: LogManager, useValue: logger },
           // Sets `request.user` (and checks CSRF) before route guards, pipes and controllers run.
           { provide: APP_GUARD, useValue: new AuthenticateRequests(authRuntime) },
           // Headers of HTTP exceptions, like `Retry-After` of a 429.
           { provide: APP_INTERCEPTOR, useValue: new ExceptionHeadersInterceptor() },
+          // 5xx HTTP exceptions are logged (Nest logs other errors itself, through Marg's logger).
+          { provide: APP_INTERCEPTOR, useValue: new LogServerErrorsInterceptor(logger) },
         ],
         config,
       ),
       new ExpressAdapter(),
       {
         abortOnError: false,
-        ...(options.logs === false ? { logger: false } : {}),
+        // Nest's own lines (and `new Logger('X')`) go through Marg's logger: one format.
+        logger: options.logs === false ? false : new NestLogger(logger),
       },
     )
     facades.useContainer(nest)
@@ -184,13 +199,17 @@ export async function startApp(
         try {
           await nest.close()
         } finally {
+          await cache?.close()
           await database?.close()
+          await logger.close()
           stopFacadeRoot(facades)
         }
       },
     }
   } catch (error) {
+    await cache?.close()
     await database?.close()
+    await logger.close()
     stopFacadeRoot(facades)
     throw error
   }
@@ -200,11 +219,18 @@ export async function startApp(
  * Connects to the database of `config/database.ts`, if the app has one. Without it, `DB` gives a
  * clear error when it is used.
  */
-async function connectDatabase(config: LoadedConfig, appFolder: string) {
+async function connectDatabase(config: LoadedConfig, appFolder: string, logger: LogManager) {
   const database = (config as { database?: unknown }).database
   if (database === undefined) return new DatabaseManager(undefined)
   const { readConnectionSettings } = await import('../db/settings.js')
-  return DatabaseManager.connect(readConnectionSettings(database, appFolder), appFolder)
+  // Each query is a `debug` line (SQL with `?` for values, never the values: they may be secret).
+  const onQuery = logger.isEnabled('debug')
+    ? (query: string, milliseconds: number) =>
+        logger.write('debug', query, { ms: Math.round(milliseconds * 100) / 100 }, 'DB')
+    : undefined
+  return DatabaseManager.connect(readConnectionSettings(database, appFolder), appFolder, {
+    ...(onQuery === undefined ? {} : { onQuery }),
+  })
 }
 
 /**

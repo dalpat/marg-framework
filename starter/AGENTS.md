@@ -19,6 +19,8 @@ marg make:seeder PostSeeder # new seeder in database/seeders
 marg make:factory PostFactory  # new factory in database/factories
 marg key:generate       # new APP_KEY in .env (it signs the cookies; logs everyone out)
 marg auth:prune-tokens  # delete API tokens that expired more than 24 hours ago
+marg cache:clear        # remove every cache item and lock (`marg cache:clear redis`: one store)
+marg cache:prune        # delete expired cache items and locks (database store)
 pnpm install            # install packages
 pnpm exec tsc --noEmit  # type check
 ```
@@ -170,7 +172,7 @@ export default migration({
 })
 ```
 
-- Columns: `id`, `string(name, length = 255)`, `text`, `integer`, `bigInteger`, `boolean`,
+- Columns: `id`, `string(name, length = 255)`, `text`, `mediumText`, `longText`, `integer`, `bigInteger`, `boolean`,
   `decimal(name, 8, 2)`, `date`, `dateTime`, `timestamp`, `json`, `foreignId`, `timestamps()`.
 - Modifiers: `.nullable()`, `.default(value)`, `.unique()`, `.index()`. Columns are NOT NULL
   unless `.nullable()`.
@@ -578,8 +580,8 @@ user.currentAccessToken() // the token of this request, or null
 
 - `.env`: `APP_KEY` (signs the cookies; the app does not start without it; `marg new` sets it),
   `SESSION_DRIVER` (`database` or `memory`), `SESSION_LIFETIME` (minutes), `BCRYPT_ROUNDS`,
-  `CACHE_LIMITER` (`database` or `memory`). More in `config/session.ts`.
-- Tables (in the first migrations): `sessions`, `cache` (rate limits), `personal_access_tokens`.
+  `CACHE_LIMITER` (the cache store for rate limits; default: `CACHE_STORE`). More in `config/session.ts`.
+- Tables (in the first migrations): `sessions`, `cache` and `cache_locks`, `personal_access_tokens`.
 
 ### Rate limiting
 
@@ -599,6 +601,47 @@ await RateLimiter.clear(key)
 
 `createApp({ auth: { user: (request) => … } })` in `bootstrap/app.ts` is tried when no session or
 token gave a user (for example an API key header). Give the user or `null`.
+
+## Cache
+
+```ts
+import { Cache } from 'marg/cache'
+
+const posts = await Cache.remember('posts', '10 minutes', () => Post.all())
+await Cache.put('key', value, '1 hour') // no lifetime: forever
+const value = await Cache.get<Settings>('key') // or null; Cache.get('views', 0) with a default
+await Cache.lock('reports', '10 seconds').run(async () => { … }) // one at a time; false if taken
+```
+
+- Also: `add` (only if missing, atomic), `forever`, `rememberForever`, `has`, `pull`, `forget`,
+  `flush`, `increment`, `decrement`, `many`, `putMany`. Locks: `acquire()`, `release()`,
+  `block('5 seconds', fn)`.
+- Lifetimes: `'30 seconds'`, `'10 minutes'`, `'1 hour'`, `'2 days'`, a number of seconds or a
+  `Date`. A typo is a TypeScript error. 0 or less removes the key.
+- Values are stored as JSON: `Date`s come back as `Date`s; a model comes back as its fields
+  (no methods), on a hit and on a miss alike.
+- `.env`: `CACHE_STORE` = `database` (default, the `cache` table), `memory` (one process; tests)
+  or `redis` (`REDIS_URL`, or `REDIS_HOST`/`REDIS_PORT`/`REDIS_PASSWORD`). Another store:
+  `Cache.store('redis')`. No cache tags.
+
+## Log
+
+```ts
+import { Log } from 'marg/log'
+
+Log.info('Order placed', { orderId: 42 })
+Log.error('Payment failed', { error }) // an Error keeps its stack
+Log.withContext({ tenant: tenant.id }) // added to every later line of this request
+```
+
+- Levels: `debug`, `info`, `notice`, `warning`, `error`, `critical`, `alert`, `emergency`.
+- `.env` only: `LOG_LEVEL` (default `debug` when `APP_ENV=local`, else `info`), `LOG_FORMAT`
+  (`text` or `json`), `LOG_CHANNEL` (`stderr`, `stdout`, `daily`, or a list: `stderr,daily`),
+  `LOG_DAILY_DAYS` (14; files in `storage/logs/`).
+- Every line of a request has its id (`X-Request-Id`, sent back in the response), method and path.
+- Server errors (5xx) are logged with their stack; 4xx are not. SQL queries are `debug` lines.
+- Nest's `new Logger('X').log(…)` writes through the same logger. Keys like `password` or
+  `token` are written as `[hidden]`.
 
 ## Rules
 

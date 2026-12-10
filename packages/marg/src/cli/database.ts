@@ -7,6 +7,8 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 
 import { dirname, join, relative } from 'node:path'
 import { createInterface } from 'node:readline/promises'
 import { pathToFileURL } from 'node:url'
+import type { CacheStoreName } from '../cache/repository.js'
+import type { DatabaseManager } from '../db/manager.js'
 import type { AnyKysely } from '../db/schema.js'
 import type { ConnectionSettings } from '../db/settings.js'
 import { tableForClass } from '../orm/naming.js'
@@ -385,6 +387,44 @@ export async function pruneTokens(
   })
 }
 
+/**
+ * `marg cache:clear [store]` removes every item and lock of the store (default: `CACHE_STORE`);
+ * `marg cache:prune [store]` deletes only the expired ones (the database store keeps them until
+ * then).
+ */
+export async function cacheCommand(
+  options: DatabaseCommandOptions & { readonly action: 'clear' | 'prune'; readonly store?: string },
+): Promise<number> {
+  const { log, app } = await prepare(options, `cache:${options.action}`)
+  const { CacheManager, cacheStoreNames } = await import('../cache/repository.js')
+  const name = options.store ?? app.config.cache.default
+  if (!cacheStoreNames.includes(name as CacheStoreName)) {
+    log(`There is no cache store '${name}'. Use one of: ${cacheStoreNames.join(', ')}.`)
+    return 1
+  }
+  const run = async (database: DatabaseManager | undefined) => {
+    const cache = new CacheManager(app.config.cache, database, app.folder)
+    try {
+      const store = cache.store(name as CacheStoreName)
+      if (options.action === 'clear') {
+        await store.flush()
+        log(`Cleared the cache (store: ${name}).`)
+      } else {
+        const count = await store.prune()
+        log(`Deleted ${count} expired cache item(s) and lock(s) (store: ${name}).`)
+      }
+      return 0
+    } finally {
+      await cache.close()
+    }
+  }
+  if (name !== 'database') return run(undefined)
+  return withDatabase(app, options, { offerToCreate: false }, async (db, settings) => {
+    const { DatabaseManager } = await import('../db/manager.js')
+    return run(DatabaseManager.using(settings, db))
+  })
+}
+
 // ----- Shared steps -----
 
 async function prepare(options: DatabaseCommandOptions, command: string) {
@@ -444,14 +484,19 @@ async function withDatabase(
   const { loadedConfigToken } = await import('../core/config.js')
   const { appCodeToken } = await import('../core/app-code.js')
   const { DatabaseManager } = await import('../db/manager.js')
+  const { CacheManager } = await import('../cache/repository.js')
   const facades = startFacadeRoot()
+  const database = DatabaseManager.using(settings, db)
+  const cache = new CacheManager(app.config.cache, database, app.folder)
   facades.bind(loadedConfigToken, app.config)
   facades.bind(appCodeToken, app.code)
-  facades.bind(DatabaseManager, DatabaseManager.using(settings, db))
+  facades.bind(DatabaseManager, database)
+  facades.bind(CacheManager, cache)
   try {
     return await work(db, settings)
   } finally {
     stopFacadeRoot(facades)
+    await cache.close()
     await db.destroy()
   }
 }

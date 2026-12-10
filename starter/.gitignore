@@ -2,6 +2,9 @@ node_modules/
 dist/
 .env
 *.log
+
+# Daily log files (LOG_CHANNEL=daily)
+storage/logs/
 .DS_Store
 
 # SQLite databases (database/database.sqlite)

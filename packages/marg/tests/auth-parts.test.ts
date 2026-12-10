@@ -6,7 +6,7 @@ import { afterEach, expect, test, vi } from 'vitest'
 import { appKeyProblem, generateAppKey, keyBytes } from '../src/auth/app-key.js'
 import { cookieHeader, readCookies } from '../src/auth/cookies.js'
 import { Hash } from '../src/auth/index.js'
-import { MemoryRateLimiterStore, RateLimiterManager } from '../src/cache/index.js'
+import { MemoryStore, RateLimiterManager, Repository } from '../src/cache/index.js'
 import { keyGenerate, withEnvValue } from '../src/cli/key.js'
 import { TooManyRequestsException } from '../src/http/index.js'
 
@@ -102,7 +102,7 @@ test('marg key:generate sets APP_KEY in .env; refuses in production without --fo
 
 test('RateLimiter: counts per key in a window; tooManyAttempts, availableIn, remaining, clear', async () => {
   vi.useFakeTimers({ now: new Date('2026-12-10T10:00:00Z') })
-  const limiter = new RateLimiterManager(new MemoryRateLimiterStore())
+  const limiter = new RateLimiterManager(new Repository(new MemoryStore()))
   const key = 'login:asha@example.com|127.0.0.1'
   expect(await limiter.tooManyAttempts(key, 2)).toBe(false)
   expect(await limiter.hit(key)).toBe(1)
@@ -118,7 +118,9 @@ test('RateLimiter: counts per key in a window; tooManyAttempts, availableIn, rem
   expect(await limiter.hit(key, 10)).toBe(1)
   await limiter.clear(key)
   expect(await limiter.attempts(key)).toBe(0)
-  expect(() => limiter.hit(key, 0)).toThrow('decaySeconds must be a whole number of 1 or more')
+  await expect(limiter.hit(key, 0)).rejects.toThrow(
+    'decaySeconds must be a whole number of 1 or more',
+  )
 })
 
 test('TooManyRequestsException: 429 with the message and Retry-After', () => {

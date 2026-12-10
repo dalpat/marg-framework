@@ -16,6 +16,10 @@ export function columnType(column: ColumnState, family: SqlFamily): string {
       return family === 'sqlite' ? 'varchar' : `varchar(${positive(column, column.length)})`
     case 'text':
       return 'text'
+    case 'mediumText':
+      return family === 'mysql' ? 'mediumtext' : 'text'
+    case 'longText':
+      return family === 'mysql' ? 'longtext' : 'text'
     case 'integer':
       return family === 'mysql' ? `int${unsigned}` : 'integer'
     case 'bigInteger':

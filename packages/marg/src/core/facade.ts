@@ -34,6 +34,11 @@ export class FacadeRoot {
     return this.bound.get(token)
   }
 
+  /** True when `token` can be resolved now (bound, or Nest's container is there). @internal */
+  canResolve(token: InjectionToken): boolean {
+    return this.bound.has(token) || this.nest !== undefined
+  }
+
   /** @internal */
   resolve(facadeName: string, token: InjectionToken): unknown {
     if (this.bound.has(token)) return this.bound.get(token)
@@ -77,10 +82,18 @@ export function stopFacadeRoot(root: FacadeRoot) {
  * ```
  *
  * Read-only: setting or deleting a property through a facade is an error.
+ *
+ * `fallback` gives a value when no app runs (or the running one has none yet), for facades that
+ * must always work, like `Log` in a command.
  */
-export function createFacade<Value extends object>(name: string, token: InjectionToken): Value {
+export function createFacade<Value extends object>(
+  name: string,
+  token: InjectionToken,
+  fallback?: () => Value,
+): Value {
   const target = (): object | undefined => {
     const root = runningApps.at(-1)
+    if (fallback !== undefined && (root === undefined || !root.canResolve(token))) return fallback()
     if (root === undefined) return undefined
     return root.resolve(name, token) as object
   }

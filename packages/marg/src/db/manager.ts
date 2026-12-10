@@ -52,9 +52,13 @@ export class DatabaseManager {
   ) {}
 
   /** @internal Connects, and checks the connection with one query. */
-  static async connect(settings: ConnectionSettings, appFolder: string) {
+  static async connect(
+    settings: ConnectionSettings,
+    appFolder: string,
+    options: { onQuery?: (sql: string, milliseconds: number) => void } = {},
+  ) {
     const { openDatabase, checkConnection } = await import('./connect.js')
-    const db = await openDatabase(settings, appFolder)
+    const db = await openDatabase(settings, appFolder, options)
     try {
       await checkConnection(db)
     } catch (error) {

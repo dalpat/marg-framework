@@ -5,7 +5,7 @@
  */
 import { mkdtempSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
-import { Logger } from '@nestjs/common'
+
 import { sql } from 'kysely'
 import { afterAll, beforeAll, beforeEach, describe, expect, test, vi } from 'vitest'
 import { AuthorizationException, authorize, can } from '../src/auth/index.js'
@@ -13,6 +13,7 @@ import { type RunningApp, startApp } from '../src/core/index.js'
 import { createDatabase, openDatabase } from '../src/db/connect.js'
 import { findMigrationFiles, Migrator } from '../src/db/migrator.js'
 import type { AnyKysely } from '../src/db/schema.js'
+import { LogManager } from '../src/log/index.js'
 import { settingsFor, testDatabases } from './db-helpers.js'
 import { Post } from './fixtures/auth-app/src/models/Post.js'
 import { Role } from './fixtures/auth-app/src/models/Role.js'
@@ -82,8 +83,8 @@ for (const database of testDatabases()) {
       for (const name of ['DB_CONNECTION', 'DB_HOST', 'DB_PORT', 'DB_DATABASE'])
         vi.stubEnv(name, '')
       vi.stubEnv('DATABASE_URL', opened.url)
-      vi.spyOn(Logger.prototype, 'warn').mockImplementation((message: unknown) => {
-        warnings.push(String(message))
+      vi.spyOn(LogManager.prototype, 'write').mockImplementation((level, message) => {
+        if (level === 'warning') warnings.push(message)
       })
       app = await startApp(join(fixture, 'bootstrap/app.ts'), { port: 0, logs: false })
     })

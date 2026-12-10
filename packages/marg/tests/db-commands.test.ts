@@ -169,7 +169,7 @@ test('status, rollback, --step and fresh', async () => {
   await migrateFresh({ appFolder, log })
   expect(output.slice(0, 2)).toEqual([
     '\n  Dropping all tables.\n',
-    expect.stringMatching(/^ {2}6 table\(s\) \.+ [\d.]+ms DONE$/),
+    expect.stringMatching(/^ {2}7 table\(s\) \.+ [\d.]+ms DONE$/),
   ])
   expect(output.filter((line) => line.endsWith('DONE'))).toHaveLength(6)
 
@@ -228,6 +228,12 @@ export interface CacheTable {
   expiration: number
 }
 
+export interface CacheLocksTable {
+  key: string
+  owner: string
+  expiration: number
+}
+
 export interface PersonalAccessTokensTable {
   id: Generated<number>
   tokenable_type: string
@@ -264,6 +270,7 @@ export interface UsersTable {
 /** Every table, by name. */
 export interface DB {
   cache: CacheTable
+  cache_locks: CacheLocksTable
   personal_access_tokens: PersonalAccessTokensTable
   sessions: SessionsTable
   users: UsersTable

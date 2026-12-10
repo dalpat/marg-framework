@@ -9,6 +9,8 @@ export type ColumnKind =
   | 'bigIncrements'
   | 'string'
   | 'text'
+  | 'mediumText'
+  | 'longText'
   | 'integer'
   | 'bigInteger'
   | 'unsignedBigInteger'
@@ -223,9 +225,19 @@ export class Blueprint {
     return this.column(name, 'string', { length })
   }
 
-  /** Long text. */
+  /** Long text (MySQL: up to 64 KB). */
   text(name: string) {
     return this.column(name, 'text')
+  }
+
+  /** Longer text (MySQL: up to 16 MB; other databases: `text`). */
+  mediumText(name: string) {
+    return this.column(name, 'mediumText')
+  }
+
+  /** The longest text (MySQL: up to 4 GB; other databases: `text`). */
+  longText(name: string) {
+    return this.column(name, 'longText')
   }
 
   /** A whole number (32 bits). */

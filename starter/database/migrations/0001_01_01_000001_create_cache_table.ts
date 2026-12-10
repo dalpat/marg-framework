@@ -1,14 +1,24 @@
 import { migration } from 'marg/db'
 
-// The `cache` table. The rate limiter counts here (`CACHE_LIMITER=database`), for example the
-// login attempts.
+// The `cache` table (`Cache` with CACHE_STORE=database, and the rate limiter) and the
+// `cache_locks` table (`Cache.lock()`).
 export default migration({
-  up: (schema) =>
-    schema.create('cache', (table) => {
+  up: async (schema) => {
+    await schema.create('cache', (table) => {
       table.string('key').primary()
-      table.text('value')
+      table.mediumText('value')
       table.integer('expiration').index()
-    }),
+    })
 
-  down: (schema) => schema.dropIfExists('cache'),
+    await schema.create('cache_locks', (table) => {
+      table.string('key').primary()
+      table.string('owner')
+      table.integer('expiration').index()
+    })
+  },
+
+  down: async (schema) => {
+    await schema.dropIfExists('cache_locks')
+    await schema.dropIfExists('cache')
+  },
 })

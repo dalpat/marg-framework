@@ -1,10 +1,11 @@
-# Throwaway databases for Marg's own tests (PostgreSQL and MySQL). Not for apps.
+# Throwaway databases for Marg's own tests (PostgreSQL, MySQL and Redis). Not for apps.
 #   docker compose up -d --wait
 #   MARG_TEST_PGSQL_URL=postgres://marg:secret@127.0.0.1:55432/marg_test \
-#   MARG_TEST_MYSQL_URL=mysql://root:secret@127.0.0.1:53306/marg_test pnpm test
+#   MARG_TEST_MYSQL_URL=mysql://root:secret@127.0.0.1:53306/marg_test \
+#   MARG_TEST_REDIS_URL=redis://127.0.0.1:56379 pnpm test
 #   docker compose down -v
 # Uses local images only (pull_policy: never) and unusual host ports, so it never clashes with a
-# database you already run on 5432 or 3306.
+# server you already run on 5432, 3306 or 6379.
 name: marg-test
 
 services:
@@ -41,3 +42,15 @@ services:
       interval: 2s
       timeout: 5s
       retries: 60
+
+  redis:
+    image: redis:8.2.2-alpine
+    pull_policy: never
+    command: ["redis-server", "--save", "", "--appendonly", "no"]
+    ports:
+      - "127.0.0.1:56379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 2s
+      timeout: 5s
+      retries: 30
