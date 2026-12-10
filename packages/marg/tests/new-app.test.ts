@@ -1,8 +1,17 @@
+import { spawnSync } from 'node:child_process'
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join, resolve } from 'node:path'
-import { afterEach, expect, test } from 'vitest'
-import { authScaffoldFiles, createNewApp } from '../src/cli/new-app.js'
+import { join, relative, resolve } from 'node:path'
+import { afterEach, describe, expect, test } from 'vitest'
+import {
+  authScaffoldFiles,
+  createNewApp,
+  frontendFiles,
+  frontendPackages,
+  type NewAppAuth,
+  type NewAppFrontend,
+} from '../src/cli/new-app.js'
+import { findTypeScriptCompiler } from '../src/cli/serve.js'
 
 let parentFolder: string | undefined
 
@@ -185,4 +194,117 @@ Route.get('/hello', [HelloController, 'index'])
   ]) {
     expect(existsSync(join(appFolder, file)), file).toBe(true)
   }
+})
+
+describe('marg new --frontend', () => {
+  const frontendStarterFiles = [
+    'vite.config.ts',
+    'resources/views/app.html',
+    'resources/js/main.tsx',
+    'resources/js/App.tsx',
+    'resources/js/lib/api.ts',
+    'resources/js/tsconfig.json',
+    'resources/css/app.css',
+  ]
+
+  function newApp(frontend: NewAppFrontend, auth: NewAppAuth) {
+    return createNewApp({
+      name: `${frontend}-${auth}`,
+      parentFolder: makeParentFolder(),
+      git: false,
+      install: false,
+      frontend,
+      auth,
+      log: () => {},
+    })
+  }
+
+  function packageJsonOf(appFolder: string) {
+    return JSON.parse(readFileSync(join(appFolder, 'package.json'), 'utf8')) as {
+      scripts: Record<string, string>
+      dependencies: Record<string, string>
+      devDependencies: Record<string, string>
+    }
+  }
+
+  test.each(['api', 'none'] as const)(
+    'react (the default), --auth=%s: the React starter',
+    (auth) => {
+      const appFolder = newApp('react', auth)
+
+      for (const file of [...frontendStarterFiles, 'biome.json']) {
+        expect(existsSync(join(appFolder, file)), file).toBe(true)
+      }
+      const { scripts, dependencies, devDependencies } = packageJsonOf(appFolder)
+      expect(scripts).toMatchObject({
+        dev: 'marg dev',
+        build: 'marg build',
+        start: 'marg start',
+        check: 'biome check . && tsc --noEmit && tsc --noEmit --project resources/js',
+        'check:fix': 'biome check --write .',
+      })
+      for (const name of frontendPackages) {
+        expect(dependencies[name] ?? devDependencies[name], name).toMatch(/^\d+\.\d+\.\d+$/)
+      }
+      expect(readFileSync(join(appFolder, '.gitignore'), 'utf8')).toContain('public/build/')
+      expect(readFileSync(join(appFolder, 'AGENTS.md'), 'utf8')).toContain('## Frontend')
+
+      // The page shows the user only when the auth endpoints are there.
+      const page = readFileSync(join(appFolder, 'resources/js/App.tsx'), 'utf8')
+      expect(page.includes("api<User>('/api/user')")).toBe(auth === 'api')
+      expect(page).toContain("api<{ message: string }>('/api/hello')")
+      if (auth === 'none') {
+        expect(page).not.toMatch(/ApiError|User\b|setUser/)
+      }
+    },
+  )
+
+  test.each(['api', 'none'] as const)('none, --auth=%s: an API-only app', (auth) => {
+    const appFolder = newApp('none', auth)
+
+    for (const file of frontendFiles) expect(existsSync(join(appFolder, file)), file).toBe(false)
+    expect(existsSync(join(appFolder, 'biome.json'))).toBe(true)
+    expect(existsSync(join(appFolder, 'src/http/controllers/AuthController.ts'))).toBe(
+      auth === 'api',
+    )
+    const { scripts, dependencies, devDependencies } = packageJsonOf(appFolder)
+    expect(scripts.check).toBe('biome check . && tsc --noEmit')
+    for (const name of frontendPackages) {
+      expect(dependencies[name] ?? devDependencies[name], name).toBeUndefined()
+    }
+    expect(devDependencies['@biomejs/biome']).toBeDefined()
+    const agents = readFileSync(join(appFolder, 'AGENTS.md'), 'utf8')
+    expect(agents).not.toContain('## Frontend')
+    expect(agents).not.toContain('resources/')
+    expect(agents).toContain('## Rules')
+  })
+
+  test('the backend and the frontend each have their own tsconfig and files', () => {
+    const appFolder = newApp('react', 'api')
+    const filesOf = (project: string) => {
+      const result = spawnSync(
+        process.execPath,
+        [findTypeScriptCompiler(import.meta.dirname), '--project', project, '--listFilesOnly'],
+        { cwd: appFolder, encoding: 'utf8' },
+      )
+      // The packages are not installed, so only the app's own files are listed (with errors).
+      return result.stdout
+        .split('\n')
+        .filter((file) => file.startsWith(appFolder))
+        .map((file) => relative(appFolder, file))
+        .sort()
+    }
+
+    const backend = filesOf('tsconfig.json')
+    expect(backend).toContain('routes/api.ts')
+    expect(
+      backend.filter((file) => file.startsWith('resources/') || file.startsWith('vite')),
+    ).toEqual([])
+    expect(filesOf('resources/js')).toEqual([
+      'resources/js/App.tsx',
+      'resources/js/lib/api.ts',
+      'resources/js/main.tsx',
+      'vite.config.ts',
+    ])
+  })
 })

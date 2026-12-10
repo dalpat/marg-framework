@@ -1,0 +1,8 @@
+{
+  "name": "frontend-app",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "marg": "0.0.0"
+  }
+}

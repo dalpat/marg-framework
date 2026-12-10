@@ -33,6 +33,47 @@ export const authScaffoldFiles = [
   'src/http/requests/RegisterRequest.ts',
 ] as const
 
+/**
+ * `marg new --frontend=…`: `react` (the default) adds React + TypeScript + Vite + Tailwind in
+ * `resources/`; `none` makes an API-only app. Vue, Svelte and an Inertia option may come later.
+ */
+export const newAppFrontends = ['react', 'none'] as const
+export type NewAppFrontend = (typeof newAppFrontends)[number]
+
+/** The files of the `--frontend=react` starter (left out with `--frontend=none`). */
+export const frontendFiles = ['resources', 'vite.config.ts'] as const
+
+/** The packages only the frontend uses. */
+export const frontendPackages = [
+  '@tailwindcss/vite',
+  '@types/react',
+  '@types/react-dom',
+  '@vitejs/plugin-react',
+  'react',
+  'react-dom',
+  'tailwindcss',
+  'vite',
+] as const
+
+/** The frontend's type check in the `check` script. */
+const frontendTypeCheck = ' && tsc --noEmit --project resources/js'
+
+/** `--auth=none` with the React frontend: the page does not ask for the user (no `/api/user`). */
+const appPageWithoutAuth: readonly [string, string][] = [
+  ["import { ApiError, api } from './lib/api'", "import { api } from './lib/api'"],
+  ['\ninterface User {\n  id: number\n  name: string\n  email: string\n}\n', ''],
+  ["  const [user, setUser] = useState('…')\n", ''],
+  [
+    "    api<User>('/api/user')\n" +
+      '      .then((body) => setUser(body.name))\n' +
+      '      .catch((error) => {\n' +
+      "        setUser(error instanceof ApiError && error.status === 401 ? 'a guest' : 'unknown')\n" +
+      '      })\n',
+    '',
+  ],
+  ['          <Row label="GET /api/user" value={user} />\n', ''],
+]
+
 /** `routes/api.ts` without the auth scaffold's routes. */
 const routesWithoutAuth = `import { Route } from 'marg/http'
 import { HelloController } from '../src/http/controllers/HelloController.js'
@@ -53,6 +94,8 @@ export interface NewAppOptions {
   readonly database?: NewAppDatabase
   /** `api` (default): the auth endpoints as app code; `none`: only the core. */
   readonly auth?: NewAppAuth
+  /** `react` (default): React + Vite + Tailwind in `resources/`; `none`: no frontend. */
+  readonly frontend?: NewAppFrontend
   /** Where to print progress. */
   readonly log?: (line: string) => void
 }
@@ -89,8 +132,11 @@ export function createNewApp(options: NewAppOptions) {
   writeFileSync(join(appFolder, '.env.example'), example)
   // Like `laravel new`: the app gets its own key (it signs the session cookies).
   writeFileSync(join(appFolder, '.env'), withEnvValue(example, 'APP_KEY', generateAppKey()))
-  if ((options.auth ?? 'api') === 'none') removeAuthScaffold(appFolder)
-  writeAppPackageJson(appFolder, name, margDependency(packageManager, log))
+  const withAuth = (options.auth ?? 'api') === 'api'
+  const withFrontend = (options.frontend ?? 'react') === 'react'
+  if (!withAuth) removeAuthScaffold(appFolder, withFrontend)
+  if (!withFrontend) removeFrontend(appFolder)
+  writeAppPackageJson(appFolder, name, margDependency(packageManager, log), withFrontend)
   log(`Created ${name} in ${appFolder}`)
 
   if (options.install) {
@@ -109,17 +155,44 @@ export function createNewApp(options: NewAppOptions) {
   if (options.git) createGitRepo(appFolder, log)
 
   const folderToEnter = relative(options.parentFolder, appFolder) || '.'
-  log(`\nDone. Next:\n  cd ${folderToEnter}\n  marg serve`)
+  log(`\nDone. Next:\n  cd ${folderToEnter}\n  marg dev`)
   return appFolder
 }
 
 /** `--auth=none`: removes the auth endpoints (controllers, request classes, routes). */
-function removeAuthScaffold(appFolder: string) {
+function removeAuthScaffold(appFolder: string, withFrontend: boolean) {
   for (const file of authScaffoldFiles) rmSync(join(appFolder, file), { force: true })
   const requests = join(appFolder, 'src/http/requests')
   if (existsSync(requests) && readdirSync(requests).length === 0)
     rmSync(requests, { recursive: true })
   writeFileSync(join(appFolder, 'routes/api.ts'), routesWithoutAuth)
+  if (withFrontend) {
+    const page = join(appFolder, 'resources/js/App.tsx')
+    writeFileSync(page, replaceExactly(readFileSync(page, 'utf8'), appPageWithoutAuth))
+  }
+}
+
+/** `--frontend=none`: removes the frontend (files, packages, its part of AGENTS.md). */
+function removeFrontend(appFolder: string) {
+  for (const file of frontendFiles) rmSync(join(appFolder, file), { recursive: true, force: true })
+  const agentsFile = join(appFolder, 'AGENTS.md')
+  const agents = readFileSync(agentsFile, 'utf8')
+    // The "Frontend" section, up to the next section.
+    .replace(/^## Frontend\n[\s\S]*?(?=^## )/m, '')
+    // Its lines in "Commands" and "Where things go".
+    .replace(/^(marg dev|resources\/).*\n/gm, '')
+  writeFileSync(agentsFile, agents)
+}
+
+/** Replaces each text once; a text that is missing means the starter changed (a Marg bug). */
+function replaceExactly(text: string, replacements: readonly [string, string][]) {
+  let result = text
+  for (const [from, to] of replacements) {
+    if (!result.includes(from))
+      throw new Error(`The starter changed: cannot find ${JSON.stringify(from)}.`)
+    result = result.replace(from, to)
+  }
+  return result
 }
 
 /**
@@ -159,13 +232,28 @@ function margDependency(packageManager: PackageManager, log: (line: string) => v
   return `${protocol}:${margPackageDirectory}`
 }
 
-function writeAppPackageJson(appFolder: string, name: string, margVersion: string) {
+function writeAppPackageJson(
+  appFolder: string,
+  name: string,
+  margVersion: string,
+  withFrontend: boolean,
+) {
   const file = join(appFolder, 'package.json')
-  const packageJson: { name: string; dependencies: Record<string, string> } = JSON.parse(
-    readFileSync(file, 'utf8'),
-  )
+  const packageJson: {
+    name: string
+    scripts: Record<string, string>
+    dependencies: Record<string, string>
+    devDependencies: Record<string, string>
+  } = JSON.parse(readFileSync(file, 'utf8'))
   packageJson.name = name
   packageJson.dependencies.marg = margVersion
+  if (!withFrontend) {
+    for (const name of frontendPackages) {
+      delete packageJson.dependencies[name]
+      delete packageJson.devDependencies[name]
+    }
+    packageJson.scripts.check = (packageJson.scripts.check ?? '').replace(frontendTypeCheck, '')
+  }
   writeFileSync(file, `${JSON.stringify(packageJson, null, 2)}\n`)
 }
 

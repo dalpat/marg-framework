@@ -20,11 +20,23 @@ export const outputFolder = 'dist'
 const compileStarted = /Starting (incremental )?compilation/
 const compileDone = /Found \d+ errors?\. Watching for file changes\./
 
+/** What `marg dev` adds to `marg serve`: it puts its own server in front of the app. */
+export interface ServeOptions {
+  /** More environment variables for the app process. */
+  readonly env?: Readonly<Record<string, string>>
+  /** The app process is (re)starting: it takes no requests until `onAppListening`. */
+  readonly onAppStarting?: () => void
+  /** The app process listens on this port. */
+  readonly onAppListening?: (port: number) => void
+  /** The app process stopped by itself (it crashed, or could not start). */
+  readonly onAppStopped?: () => void
+}
+
 /**
  * `marg serve`: the TypeScript compiler watches the app and compiles it to `dist/`. After each
  * compile, Node (re)starts the app. Returns when the user stops it (Ctrl+C).
  */
-export async function serve(appFolder: string) {
+export async function serve(appFolder: string, options: ServeOptions = {}) {
   if (!existsSync(join(appFolder, 'bootstrap', 'app.ts'))) {
     throw new Error(`Run \`marg serve\` inside a Marg app (a folder with bootstrap/app.ts).`)
   }
@@ -45,7 +57,7 @@ export async function serve(appFolder: string) {
     ],
     { cwd: appFolder, stdio: ['ignore', 'pipe', 'inherit'] },
   )
-  const app = new AppProcess(appFolder)
+  const app = new AppProcess(appFolder, options)
 
   let restartTimer: NodeJS.Timeout | undefined
   let compiled = false
@@ -106,7 +118,10 @@ class AppProcess {
   private restarts = Promise.resolve()
   private closed = false
 
-  constructor(private readonly appFolder: string) {}
+  constructor(
+    private readonly appFolder: string,
+    private readonly options: ServeOptions,
+  ) {}
 
   /** Restarts run one after the other, so two app processes never run at once. */
   restart() {
@@ -122,6 +137,7 @@ class AppProcess {
   }
 
   private async stopAndStart() {
+    this.options.onAppStarting?.()
     await this.stop()
     if (this.closed) return
     this.starts += 1
@@ -130,11 +146,19 @@ class AppProcess {
     const bootstrapFile = join(this.appFolder, outputFolder, 'bootstrap', 'app.js')
     const child = spawn(process.execPath, ['--enable-source-maps', runner, bootstrapFile], {
       cwd: this.appFolder,
-      stdio: 'inherit',
+      // The app says on the message channel when it listens (and on which port).
+      stdio: ['inherit', 'inherit', 'inherit', 'ipc'],
+      env: { ...process.env, ...this.options.env },
+    })
+    child.on('message', (message: { listening?: number }) => {
+      if (this.child === child && typeof message.listening === 'number') {
+        this.options.onAppListening?.(message.listening)
+      }
     })
     child.once('exit', (code, signal) => {
       if (this.child !== child) return
       this.child = undefined
+      this.options.onAppStopped?.()
       if (signal === null) {
         console.log(`The app stopped (exit code ${code}). Waiting for file changes…`)
       }

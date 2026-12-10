@@ -3,7 +3,12 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "serve": "marg serve"
+    "dev": "marg dev",
+    "serve": "marg serve",
+    "build": "marg build",
+    "start": "marg start",
+    "check": "biome check . && tsc --noEmit && tsc --noEmit --project resources/js",
+    "check:fix": "biome check --write ."
   },
   "engines": {
     "node": ">=24"
@@ -17,13 +22,22 @@
     "marg": "0.0.0",
     "mysql2": "3.26.3",
     "pg": "8.23.1",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
     "redis": "6.4.0",
     "reflect-metadata": "0.2.2",
     "rxjs": "7.8.2"
   },
   "devDependencies": {
+    "@biomejs/biome": "2.6.10",
     "@faker-js/faker": "10.6.0",
+    "@tailwindcss/vite": "4.3.5",
     "@types/node": "26.6.11",
-    "typescript": "7.0.2"
+    "@types/react": "19.3.3",
+    "@types/react-dom": "19.3.0",
+    "@vitejs/plugin-react": "6.3.1",
+    "tailwindcss": "4.3.5",
+    "typescript": "7.0.2",
+    "vite": "8.4.2"
   }
 }

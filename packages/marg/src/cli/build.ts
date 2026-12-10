@@ -1,6 +1,9 @@
 import { spawnSync } from 'node:child_process'
-import { existsSync, rmSync } from 'node:fs'
-import { join, relative } from 'node:path'
+import { existsSync, readFileSync, rmSync } from 'node:fs'
+import { createRequire } from 'node:module'
+import { dirname, join, relative } from 'node:path'
+import { frontendBuildFolder } from '../vite/index.js'
+import { findViteConfig } from './dev.js'
 import { findTypeScriptCompiler, outputFolder } from './serve.js'
 
 /**
@@ -8,7 +11,8 @@ import { findTypeScriptCompiler, outputFolder } from './serve.js'
  * compiles the app to `dist/` with its TypeScript compiler, then saves the constructor types of
  * its classes (and the method parameter types Marg uses: request classes, optional policy users;
  * and the policy each model names in its extends line) in `dist/bootstrap/cache/injection.json`. Production starts from that list and
- * never reads (or parses) the source.
+ * never reads (or parses) the source. With a frontend (a `vite.config.ts`), Vite then builds it
+ * into `public/build/`.
  */
 export async function build(appFolder: string, log: (line: string) => void = console.log) {
   if (!existsSync(join(appFolder, 'bootstrap', 'app.ts'))) {
@@ -48,4 +52,31 @@ export async function build(appFolder: string, log: (line: string) => void = con
   log(
     `Built the app in ${outputFolder}/. Parameter types (injection, request classes): ${relative(appFolder, listFile)}`,
   )
+
+  // The frontend (when the app has one): Vite writes it to public/build/.
+  if (findViteConfig(appFolder) !== undefined) {
+    const vite = spawnSync(process.execPath, [findViteCommand(appFolder), 'build'], {
+      cwd: appFolder,
+      stdio: 'inherit',
+    })
+    if (vite.status !== 0) {
+      throw new Error(
+        'Vite could not build the frontend. Fix the errors and run `marg build` again.',
+      )
+    }
+    log(`Built the frontend in ${frontendBuildFolder}/.`)
+  }
+}
+
+/** The app's own Vite command (from its node_modules). */
+function findViteCommand(appFolder: string) {
+  const require = createRequire(join(appFolder, 'package.json'))
+  let packageJsonFile: string
+  try {
+    packageJsonFile = require.resolve('vite/package.json')
+  } catch {
+    throw new Error('Vite is not installed in this app. Run `pnpm install` (or `npm install`).')
+  }
+  const { bin }: { bin: { vite: string } } = JSON.parse(readFileSync(packageJsonFile, 'utf8'))
+  return join(dirname(packageJsonFile), bin.vite)
 }

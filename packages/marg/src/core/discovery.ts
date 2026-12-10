@@ -11,6 +11,7 @@ import {
   type RouteDefinition,
 } from '../http/route.js'
 import { Model } from '../orm/model.js'
+import { apiPrefix } from './frontend.js'
 import { loadAppClass, loadPackageClass } from './injection.js'
 import type { InjectionList, PolicyLinkRecord } from './injection-list.js'
 import { hasNestControllerDecorator } from './nest-routes.js'
@@ -25,7 +26,7 @@ export interface AppCode {
 
 /** Route files and the path prefix of their routes. */
 const routeFiles = [
-  { name: 'api', prefix: '/api' },
+  { name: 'api', prefix: apiPrefix },
   { name: 'web', prefix: '/' },
 ] as const
 

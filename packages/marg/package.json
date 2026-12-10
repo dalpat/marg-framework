@@ -47,6 +47,10 @@
     "./testing": {
       "types": "./dist/testing/index.d.ts",
       "default": "./dist/testing/index.js"
+    },
+    "./vite": {
+      "types": "./dist/vite/index.d.ts",
+      "default": "./dist/vite/index.js"
     }
   },
   "files": [
@@ -69,7 +73,8 @@
     "pg": "8.23.1",
     "redis": "6.4.0",
     "reflect-metadata": "0.2.2",
-    "rxjs": "7.8.2"
+    "rxjs": "7.8.2",
+    "vite": "8.4.2"
   },
   "engines": {
     "node": ">=24"
@@ -85,7 +90,8 @@
     "pg": "8.23.1",
     "redis": "6.4.0",
     "reflect-metadata": "0.2.2",
-    "rxjs": "7.8.2"
+    "rxjs": "7.8.2",
+    "vite": "8.4.2"
   },
   "dependencies": {
     "@node-rs/bcrypt": "2.0.0",
@@ -106,6 +112,9 @@
       "optional": true
     },
     "redis": {
+      "optional": true
+    },
+    "vite": {
       "optional": true
     }
   }

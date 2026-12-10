@@ -6,8 +6,10 @@ NestJS app underneath (HTTP engine: Express).
 ## Commands
 
 ```bash
+marg dev                # run the app and the frontend on one URL, with hot reload
 marg serve              # run the app (backend only); it restarts when a file changes
-marg build              # compile to dist/ for production
+marg build              # build for production: dist/ (and the frontend: public/build/)
+marg start              # run the built app (production)
 marg make:migration create_posts_table   # new migration in database/migrations
 marg migrate            # run the migrations that have not run yet
 marg migrate:rollback   # undo the last batch of migrations
@@ -22,10 +24,11 @@ marg auth:prune-tokens  # delete API tokens that expired more than 24 hours ago
 marg cache:clear        # remove every cache item and lock (`marg cache:clear redis`: one store)
 marg cache:prune        # delete expired cache items and locks (database store)
 pnpm install            # install packages
-pnpm exec tsc --noEmit  # type check
+pnpm check              # format + lint (Biome) + type checks; `pnpm check:fix` fixes format and lint
 ```
 
-The app listens on `PORT` from `.env` (default 3000). `marg serve` restarts when `.env` changes.
+The app listens on `PORT` from `.env` (default 3000). `marg dev` and `marg serve` restart the app
+when `.env` changes.
 
 ## Where things go
 
@@ -44,6 +47,10 @@ database/migrations/        migrations, one file each: YYYY_MM_DD_HHMMSS_name.ts
 database/types.ts           the tables, generated from the migrations (do not edit; commit it)
 database/factories/         model factories (fake data), named like UserFactory
 database/seeders/           seeders; `marg db:seed` runs DatabaseSeeder
+resources/js/               the frontend (React + TypeScript): main.tsx starts it, App.tsx is the page
+resources/css/app.css       styles (Tailwind)
+resources/views/app.html    the HTML page the frontend runs in
+public/                     files served as they are (public/build/: the built frontend)
 ```
 
 ## Add an endpoint
@@ -572,7 +579,7 @@ user.currentAccessToken() // the token of this request, or null
 - Same domain: `POST /api/login`, then the browser sends the session cookie by itself.
 - A request with the cookie that changes something (POST, PUT, PATCH, DELETE) must come from
   your own pages: browsers send `Sec-Fetch-Site: same-origin`, which passes. Otherwise send
-  the header `X-XSRF-TOKEN` with the value of the `XSRF-TOKEN` cookie (axios does this).
+  the header `X-XSRF-TOKEN` with the value of the `XSRF-TOKEN` cookie (`api()` and axios do this).
   Failure: 403 `{"message":"CSRF token mismatch."}` and `X-CSRF-Error: token-mismatch`.
 - Requests with a Bearer token skip this check.
 
@@ -642,6 +649,32 @@ Log.withContext({ tenant: tenant.id }) // added to every later line of this requ
 - Server errors (5xx) are logged with their stack; 4xx are not. SQL queries are `debug` lines.
 - Nest's `new Logger('X').log(…)` writes through the same logger. Keys like `password` or
   `token` are written as `[hidden]`.
+
+## Frontend
+
+React + TypeScript + Vite + Tailwind, in the same repo and `package.json` as the backend.
+
+- Code in `resources/js/` (imports without `.js`), styles in `resources/css/app.css`. Its own
+  `resources/js/tsconfig.json`: the backend's `tsconfig.json` never compiles these files.
+- `marg dev`: open `http://localhost:3000` (`PORT`). Your routes reach Nest, Vite serves the
+  frontend with hot reload. Cookies and CSRF work as in production. `/build/` is Vite's.
+- Call the API with `api()` from `resources/js/lib/api.ts` (your code; fetch, axios or TanStack
+  Query work too):
+
+  ```ts
+  const user = await api<User>('/api/user')
+  await api('/api/login', { body: { email, password } }) // a body means POST
+  // An error answer throws ApiError: error.status (422), error.body?.errors?.email
+  ```
+
+- Client-side routes work: a browser page request (`GET /dashboard`) that no route takes gets the
+  app. Unknown `/api/...` paths stay JSON 404s.
+- Deploy: `marg build` (backend to `dist/`, frontend to `public/build/`), then `marg start`. One
+  server; hashed files are cached for a year.
+- No frontend: delete `resources/`, `vite.config.ts` and the packages react, react-dom, vite,
+  @vitejs/plugin-react, tailwindcss, @tailwindcss/vite, @types/react, @types/react-dom; drop
+  `tsc --project resources/js` from the `check` script. `marg dev` then works like `marg serve`.
+- Later: Vue, Svelte and Inertia starters.
 
 ## Rules
 

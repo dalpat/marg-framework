@@ -12,3 +12,6 @@ storage/logs/
 *.sqlite-journal
 *.sqlite-wal
 *.sqlite-shm
+
+# The built frontend (marg build)
+public/build/

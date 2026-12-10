@@ -11,5 +11,9 @@ export default defineConfig({
   },
   test: {
     include: ['packages/*/tests/**/*.test.ts'],
+    // Many tests start real processes (tsc, vite build, marg serve). When they run at the same time
+    // on a busy machine, 5 seconds is not enough.
+    testTimeout: 30_000,
+    hookTimeout: 60_000,
   },
 })

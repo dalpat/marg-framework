@@ -1,0 +1,2 @@
+/* Tailwind looks for class names in resources/. */
+@import "tailwindcss" source("..");

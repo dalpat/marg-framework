@@ -13,5 +13,6 @@ export type {
 } from './config.js'
 export { Config, defineConfig } from './config.js'
 export type { Env } from './env.js'
+export type { FrontendMode } from './frontend.js'
 export type { RunningApp, StartOptions } from './start-app.js'
 export { startApp } from './start-app.js'
