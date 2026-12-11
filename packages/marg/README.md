@@ -4,7 +4,7 @@ The Laravel way of working, on [NestJS](https://nestjs.com): route files, models
 request classes, policies, auth and a `marg` CLI, in TypeScript.
 
 > **0.1 beta.** The API can still change between `0.x` versions. See the
-> [changelog](https://github.com/OWNER/marg/blob/main/packages/marg/CHANGELOG.md).
+> [changelog](https://github.com/dalpat/marg-framework/blob/main/packages/marg/CHANGELOG.md).
 
 ## Start
 
@@ -60,9 +60,9 @@ The `marg` command: `new`, `dev`, `serve`, `build`, `start`, `test`, `migrate`, 
 
 ## Docs
 
-- [User guide](https://github.com/OWNER/marg/blob/main/docs/guide/index.md)
+- [User guide](https://github.com/dalpat/marg-framework/blob/main/docs/guide/index.md)
 - Each new app has `AGENTS.md`: the full reference for this version
-- [Source and issues](https://github.com/OWNER/marg)
+- [Source and issues](https://github.com/dalpat/marg-framework)
 
 ## License
 

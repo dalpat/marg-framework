@@ -19,13 +19,13 @@
     "react",
     "vite"
   ],
-  "homepage": "https://github.com/OWNER/marg#readme",
+  "homepage": "https://github.com/dalpat/marg-framework#readme",
   "bugs": {
-    "url": "https://github.com/OWNER/marg/issues"
+    "url": "https://github.com/dalpat/marg-framework/issues"
   },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/OWNER/marg.git",
+    "url": "git+https://github.com/dalpat/marg-framework.git",
     "directory": "packages/marg"
   },
   "license": "MIT",
