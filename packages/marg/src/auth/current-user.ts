@@ -89,7 +89,7 @@ export const Auth = {
    *
    * On a stateless request (an `/api` request that is not from the app's own frontend, like
    * Insomnia or a mobile app) there is no session: the user is logged in for this request only.
-   * Those clients use `POST /api/token`, then `Authorization: Bearer <token>`.
+   * Give those clients a token (see `Auth.isApiClient()`), then they send `Authorization: Bearer <token>`.
    */
   attempt(email: string, password: string, options: LoginOptions = {}): Promise<boolean> {
     return attempt(email, password, options.remember === true)
@@ -105,8 +105,7 @@ export const Auth = {
 
   /**
    * Checks the email and password. When they match, the user is logged in for this request only
-   * (no session, no cookie) and it gives `true`, like Laravel's `Auth::once()`. For API logins
-   * that hand out a token (`POST /api/token`).
+   * (no session, no cookie) and it gives `true`, like Laravel's `Auth::once()`.
    */
   once(email: string, password: string): Promise<boolean> {
     return once(email, password)
@@ -154,5 +153,14 @@ export const Auth = {
   /** True when the remember-me cookie logged the user in on this request. */
   viaRemember(): boolean {
     return requestAuthIfAny()?.viaRemember ?? false
+  },
+
+  /**
+   * True for an API tool or app (Insomnia, Postman, a mobile app, another server): an `/api`
+   * request that is not from your own frontend. It gets no session cookie, so give it a token:
+   * `user.createToken(...)`. Your own frontend gets `false` and uses the session cookie.
+   */
+  isApiClient(): boolean {
+    return requestAuthIfAny()?.stateful === false
   },
 } as const

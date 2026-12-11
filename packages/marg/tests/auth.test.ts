@@ -512,7 +512,7 @@ for (const database of testDatabases()) {
       expect((await own.send('GET', '/user')).status).toBe(200)
     })
 
-    test('stateless /api (Insomnia, curl): cookies ignored, none sent, no CSRF; Bearer from POST /api/token', async () => {
+    test('stateless /api (Insomnia, curl): login and register give a token; cookies ignored, none sent, no CSRF', async () => {
       // No Origin, Referer or Sec-Fetch-Site, but a cookie jar: like Insomnia.
       const insomnia = new Client(app.url, null)
       const registered = await insomnia.send('POST', '/register', {
@@ -522,11 +522,13 @@ for (const database of testDatabases()) {
         passwordConfirmation: password,
       })
       expect(registered.status).toBe(201)
-      expect(registered.body).toMatchObject({ email: 'asha@example.com' })
-      expect(registered.body).not.toHaveProperty('token')
+      expect(registered.body).toMatchObject({
+        user: { email: 'asha@example.com' },
+        token: expect.stringMatching(/^\d+\|/),
+      })
       expect(registered.headers.getSetCookie()).toEqual([])
       expect(await DB.kysely().selectFrom('sessions').selectAll().execute()).toEqual([])
-      expect((await insomnia.send('GET', '/user')).status).toBe(401)
+      expect((await insomnia.send('GET', '/user')).status).toBe(401) // no Bearer, no cookie login
 
       // A browser's session cookie, sent by the tool, is ignored: no login, and no CSRF error.
       const { browser } = await register(new Client(app.url), 'ravi@example.com')
@@ -535,81 +537,75 @@ for (const database of testDatabases()) {
       expect(withCookie.status).toBe(401)
       expect(withCookie.headers.getSetCookie()).toEqual([])
       expect((await browser.send('GET', '/user')).status).toBe(200) // still logged in
+      expect(
+        (await browser.send('POST', '/login', { email: 'ravi@example.com', password })).status,
+      ).toBe(403) // guest only
 
-      // POST /api/login checks the password but makes no session (login for this request only).
-      const login = await insomnia.send('POST', '/login', { email: 'asha@example.com', password })
-      expect(login.status).toBe(200)
-      expect(login.headers.getSetCookie()).toEqual([])
-      expect((await insomnia.send('GET', '/user')).status).toBe(401)
-
-      // The API login: POST /api/token.
-      const wrong = await insomnia.send('POST', '/token', {
+      // Wrong password: 422, like the browser login.
+      const wrong = await insomnia.send('POST', '/login', {
         email: 'asha@example.com',
         password: 'nope',
-        deviceName: 'insomnia',
       })
       expect(wrong.status).toBe(422)
       expect(wrong.body).toEqual({
         message: 'These credentials do not match our records.',
         errors: { email: ['These credentials do not match our records.'] },
       })
-      const missing = await insomnia.send('POST', '/token', { email: 'asha@example.com', password })
-      expect(missing.status).toBe(422)
-      expect((missing.body as { errors: object }).errors).toHaveProperty('deviceName')
-      const issued = await insomnia.send('POST', '/token', {
+
+      // POST /api/login gives a token; no session and no cookie.
+      const login = await insomnia.send('POST', '/login', {
         email: 'asha@example.com',
         password,
         deviceName: 'insomnia',
-        abilities: ['posts:read'],
       })
-      expect(issued.status).toBe(201)
-      expect(issued.headers.getSetCookie()).toEqual([])
-      const { token } = issued.body as { token: string }
-      expect(issued.body).toMatchObject({ name: 'insomnia', abilities: ['posts:read'] })
+      expect(login.status).toBe(200)
+      expect(login.headers.getSetCookie()).toEqual([])
+      const { token } = login.body as { token: string }
       const bearer = { authorization: `Bearer ${token}` }
       const me = await insomnia.send('GET', '/user', undefined, bearer)
       expect(me.status).toBe(200)
       expect(me.body).toMatchObject({ email: 'asha@example.com' })
       expect((await insomnia.send('GET', '/whoami', undefined, bearer)).body).toMatchObject({
         canRead: true,
-        canWrite: false,
+        canWrite: true,
         token: 'insomnia',
       })
       // The guest middleware still works: a token user is logged in.
       expect((await insomnia.send('POST', '/register', {}, bearer)).status).toBe(403)
 
-      // DELETE /api/token revokes the token the request uses; a session has none.
-      expect((await browser.send('DELETE', '/token')).status).toBe(404)
-      expect((await insomnia.send('DELETE', '/token', undefined, bearer)).status).toBe(204)
+      // POST /api/logout with a token deletes that token.
+      expect((await insomnia.send('POST', '/logout', undefined, bearer)).status).toBe(204)
       expect((await insomnia.send('GET', '/user', undefined, bearer)).status).toBe(401)
-      // Default abilities: everything.
-      const full = await insomnia.send('POST', '/token', {
-        email: 'asha@example.com',
-        password,
-        deviceName: 'phone',
-      })
-      expect(full.body).toMatchObject({ abilities: ['*'] })
     })
 
-    test('POST /api/token shares the login rate limit: 5 tries a minute per email + IP', async () => {
+    test('the token is named after the client when no deviceName is sent', async () => {
       await register()
       const tool = new Client(app.url, null)
-      const tryToken = (pass: string) =>
-        tool.send('POST', '/token', {
-          email: 'asha@example.com',
-          password: pass,
-          deviceName: 'x',
-        })
+      const login = await tool.send(
+        'POST',
+        '/login',
+        { email: 'asha@example.com', password },
+        { 'user-agent': 'insomnia/12.1.0' },
+      )
+      const bearer = { authorization: `Bearer ${(login.body as { token: string }).token}` }
+      expect((await tool.send('GET', '/whoami', undefined, bearer)).body).toMatchObject({
+        token: 'insomnia',
+      })
+    })
+
+    test('API logins share the login rate limit: 5 tries a minute per email + IP', async () => {
+      await register()
+      const tool = new Client(app.url, null)
+      const tryLogin = (pass: string) =>
+        tool.send('POST', '/login', { email: 'asha@example.com', password: pass })
       for (let attempt = 1; attempt <= 5; attempt += 1) {
-        expect((await tryToken('wrong')).status, `attempt ${attempt}`).toBe(422)
+        expect((await tryLogin('wrong')).status, `attempt ${attempt}`).toBe(422)
       }
-      const blocked = await tryToken(password)
+      const blocked = await tryLogin(password)
       expect(blocked.status).toBe(429)
       expect(blocked.body).toEqual({
         message: expect.stringMatching(/^Too many login attempts\./),
       })
-      const login = await tool.send('POST', '/login', { email: 'asha@example.com', password })
-      expect(login.status).toBe(429)
     })
 
     test('routes/web.ts is always stateful: cookies and CSRF, even from a tool with no Origin', async () => {

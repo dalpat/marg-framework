@@ -12,6 +12,7 @@ export class RegisterRequest extends FormRequest {
       name: rule.string().required().max(255),
       email: rule.string().required().email().max(255).unique(User, 'email'),
       password: rule.string().required().min(8).confirmed(), // and passwordConfirmation
+      deviceName: rule.string().max(255), // API tools and apps: the token's name (optional)
     }
   }
 }

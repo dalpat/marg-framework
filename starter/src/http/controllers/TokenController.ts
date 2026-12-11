@@ -21,18 +21,6 @@ export class TokenController {
     return { token: plainTextToken, id: token.id, name: token.name, abilities: token.abilities }
   }
 
-  /** DELETE /api/token: revokes the token this request uses (an API logout). */
-  @HttpCode(204)
-  async revoke() {
-    const token = Auth.userOrFail().currentAccessToken()
-    if (token === null) {
-      throw new NotFoundException(
-        'This request has no API token. Send Authorization: Bearer <token>.',
-      )
-    }
-    await token.delete()
-  }
-
   /** DELETE /api/tokens/:token: revokes one of the user's tokens. */
   @HttpCode(204)
   async destroy(@Param('token') id: string) {

@@ -31,7 +31,6 @@ export const authScaffoldFiles = [
   'src/http/requests/CreateTokenRequest.ts',
   'src/http/requests/LoginRequest.ts',
   'src/http/requests/RegisterRequest.ts',
-  'src/http/requests/TokenRequest.ts',
   'tests/feature/auth.test.ts',
 ] as const
 

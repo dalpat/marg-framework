@@ -543,8 +543,9 @@ export class Post extends Model<'posts', PostPolicy> {}
 Login is built in, the Laravel Sanctum way:
 
 - **Your browser page** (same site): session cookie + CSRF. `api()` handles it.
-- **API tools and mobile apps** (Insomnia, Postman, curl): `POST /api/token`, then send
-  `Authorization: Bearer <token>`. No cookies, no CSRF headers needed.
+- **API tools and mobile apps** (Insomnia, Postman, curl): the same `POST /api/login` or
+  `/api/register` answers `{ user, token }`. Send `Authorization: Bearer <token>`. No cookies,
+  no CSRF headers needed.
 - `/api` uses cookies only for requests from your own site (`Origin`/`Referer` = `APP_URL`,
   localhost on `PORT`, or `STATEFUL_DOMAINS`). Other requests: cookies ignored, none set.
   `routes/web.ts` always uses cookies + CSRF.
@@ -552,22 +553,21 @@ Login is built in, the Laravel Sanctum way:
 ### The endpoints (your code)
 
 `marg new` (`--auth=api`, the default) adds them as normal app code: `AuthController`,
-`TokenController`, and the request classes `RegisterRequest`, `LoginRequest`, `TokenRequest`,
+`TokenController`, and the request classes `RegisterRequest`, `LoginRequest`,
 `CreateTokenRequest`.
 
-| Route                       | What it does                                                           |
-| --------------------------- | ---------------------------------------------------------------------- |
-| `POST /api/register`        | makes the user (browser: also logs them in)                            |
-| `POST /api/login`           | browser login: `{ email, password, remember }`                         |
-| `POST /api/token`           | API login: `{ email, password, deviceName, abilities? }` → `{ token }` |
-| `POST /api/logout`          | ends the session (with a token: deletes that token)                    |
-| `DELETE /api/token`         | revokes the token this request uses                                    |
-| `GET /api/user`             | the logged-in user                                                     |
-| `GET`/`POST /api/tokens`    | list / make API tokens (the token text is shown once)                  |
-| `DELETE /api/tokens/:token` | revoke a token                                                         |
+| Route                       | What it does                                                                                 |
+| --------------------------- | -------------------------------------------------------------------------------------------- |
+| `POST /api/register`        | makes the user and logs in (browser: cookie; API tool: `{ user, token }`)                    |
+| `POST /api/login`           | `{ email, password, remember?, deviceName? }` (browser: cookie; API tool: `{ user, token }`) |
+| `POST /api/logout`          | ends the session (with a token: deletes that token)                                          |
+| `GET /api/user`             | the logged-in user                                                                           |
+| `GET`/`POST /api/tokens`    | list / make API tokens (the token text is shown once)                                        |
+| `DELETE /api/tokens/:token` | revoke a token                                                                               |
 
-Login and token: 5 tries a minute per email+IP (shared), wrong password → 422.
-To remove them: delete those 6 files and their routes in `routes/api.ts`. The core stays.
+Login: 5 tries a minute per email+IP, wrong password → 422. The token's name is `deviceName`, or
+the client's name (like `Insomnia`). To remove the endpoints: delete those 5 files and their
+routes in `routes/api.ts`. The core stays.
 
 ### Protect routes
 
@@ -596,7 +596,7 @@ await Auth.logout()
 ```
 
 - API tools and mobile apps have no session: there `attempt()` and `login()` log in for that
-  request only. They use `POST /api/token`.
+  request only. `Auth.isApiClient()` is `true` for them: give them a token (the starter does).
 - In a request class: `this.user()`. Policies get the same user (`user.can(...)`).
 - It is `request.user` underneath, so Nest guards and Passport still work.
 
@@ -723,7 +723,7 @@ test('a user can create a post', async ({ app }) => {
   `delete(Json)`; `withHeader`, `withHeaders`, `withToken`, `withCookie`. Cookies are kept between
   requests (a browser on your own site); CSRF passes on its own. A second browser: `app.newBrowser()`.
 - An API tool instead (stateless `/api`, cookies ignored): `app.asApiClient()`; `withToken()` does
-  it too. `postJson('/api/token', { email, password, deviceName })`, then `withToken(token)`.
+  it too. `postJson('/api/login', { email, password })` gives `{ token }`, then `withToken(token)`.
 - Checks chain: `assertOk`, `assertCreated`, `assertNoContent`, `assertNotFound`,
   `assertUnauthorized`, `assertForbidden`, `assertUnprocessable`, `assertTooManyRequests`,
   `assertStatus(n)`, `assertInvalid(['title'])` or `({ title: 'required' })`, `assertValid`,

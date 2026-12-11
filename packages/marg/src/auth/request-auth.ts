@@ -468,7 +468,7 @@ export async function attempt(email: string, password: string, remember: boolean
 
 /**
  * Checks the email and password; when they match, the user is logged in for this request only
- * (no session, no cookies), like Laravel's `Auth::once()`. For `POST /api/token`.
+ * (no session, no cookies), like Laravel's `Auth::once()`.
  */
 export async function once(email: string, password: string) {
   const state = currentRequestAuth('Auth.once()')

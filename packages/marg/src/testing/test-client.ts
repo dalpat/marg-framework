@@ -90,11 +90,11 @@ export class TestClient {
    * Later requests come from an API tool (Insomnia, Postman, a mobile app), not the app's own
    * frontend: no `Origin`, `Sec-Fetch-Site` or `X-XSRF-TOKEN` headers. So `/api` is stateless,
    * like Laravel Sanctum: cookies are ignored (it still sends them) and none are set; the login is
-   * a Bearer token from `POST /api/token`.
+   * a Bearer token from `POST /api/login`.
    *
    * ```ts
-   * const body = { email, password, deviceName: 'phone' }
-   * const { token } = (await app.asApiClient().postJson('/api/token', body)).json<{ token: string }>()
+   * const body = { email, password }
+   * const { token } = (await app.asApiClient().postJson('/api/login', body)).json<{ token: string }>()
    * await app.withToken(token).getJson('/api/user')
    * ```
    */
