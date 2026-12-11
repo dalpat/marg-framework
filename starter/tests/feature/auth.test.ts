@@ -45,3 +45,18 @@ test('a guest cannot see /api/user', async ({ app }) => {
 
   response.assertUnauthorized()
 })
+
+test('an API client (Insomnia, a mobile app) gets a token and uses it', async ({ app }) => {
+  const user = await User.factory().create()
+  app.asApiClient() // no cookies, no CSRF: a Bearer token instead
+
+  const response = await app.postJson('/api/token', {
+    email: user.email,
+    password: 'password',
+    deviceName: 'phone',
+  })
+
+  response.assertCreated()
+  const { token } = response.json<{ token: string }>()
+  ;(await app.withToken(token).getJson('/api/user')).assertOk().assertJsonPath('id', user.id)
+})

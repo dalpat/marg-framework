@@ -78,6 +78,11 @@ export interface FrameworkConfig {
     /** `PORT`, default `3000`. */
     port: number
     /**
+     * `APP_URL`: where the app is, like `https://example.com`. Default `http://localhost:<PORT>`.
+     * `/api` requests from this site use the session cookie (the app's own frontend).
+     */
+    url: string
+    /**
      * `APP_KEY`: the secret that signs cookies (`base64:…`, made by `marg key:generate`). Sessions
      * need it.
      */
@@ -184,6 +189,8 @@ const frameworkDefaults: {
     env: (env) => env.string('APP_ENV', 'production'),
     debug: (env) => env.boolean('APP_DEBUG', false),
     port: (env) => env.integer('PORT', 3000),
+    // Not set: http://localhost:<port> (filled in after the app's config/app.ts is read).
+    url: (env) => env.string('APP_URL'),
     key: (env) => env.string('APP_KEY'),
   },
   hashing: {
@@ -260,6 +267,14 @@ export async function loadConfig(
   if (!isPort(app?.port)) {
     problems.push(
       `app.port must be an integer from 0 to 65535, got ${JSON.stringify(app?.port)} (config/app.ts)`,
+    )
+  }
+  if (app !== undefined && app.url === undefined && isPort(app.port)) {
+    app.url = `http://localhost:${app.port}`
+  }
+  if (isPort(app?.port) && !isHttpUrl(app?.url)) {
+    problems.push(
+      `app.url (APP_URL) must be the app's address, like http://localhost:3000, got ${JSON.stringify(app?.url)} (config/app.ts)`,
     )
   }
   const rounds = hashing?.rounds
@@ -348,6 +363,16 @@ function slug(text: string) {
 
 function isPort(value: unknown) {
   return Number.isInteger(value) && (value as number) >= 0 && (value as number) <= 65535
+}
+
+function isHttpUrl(value: unknown) {
+  if (typeof value !== 'string') return false
+  try {
+    const url = new URL(value)
+    return (url.protocol === 'http:' || url.protocol === 'https:') && url.host !== ''
+  } catch {
+    return false
+  }
 }
 
 /** Freezes plain objects and arrays, all the way down. */

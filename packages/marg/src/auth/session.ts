@@ -23,6 +23,11 @@ export interface SessionSettings {
   /** Cookies only over HTTPS. */
   readonly secure: boolean
   readonly sameSite: 'lax' | 'strict' | 'none'
+  /**
+   * More sites whose `/api` requests use the session cookie, like Sanctum's stateful domains
+   * (`STATEFUL_DOMAINS=app.example.com,localhost:5173`). `APP_URL` and localhost on `PORT` always do.
+   */
+  readonly statefulDomains: readonly string[]
 }
 
 const sameSiteValues = ['lax', 'strict', 'none'] as const
@@ -55,6 +60,18 @@ export function readSessionSettings(raw: unknown, problems: string[]): SessionSe
     )
   }
   const domain = values.domain
+  const stateful = values.statefulDomains ?? []
+  const statefulDomains =
+    typeof stateful === 'string'
+      ? stateful.split(',').map((site) => site.trim())
+      : Array.isArray(stateful)
+        ? stateful
+        : undefined
+  if (statefulDomains === undefined || statefulDomains.some((site) => typeof site !== 'string')) {
+    problems.push(
+      `session.statefulDomains (STATEFUL_DOMAINS) must be a list of hosts, like ['app.example.com', 'localhost:5173'], got ${JSON.stringify(stateful)} (config/session.ts)`,
+    )
+  }
   return {
     driver: driver === 'memory' ? 'memory' : 'database',
     lifetime: Number(lifetime),
@@ -63,6 +80,9 @@ export function readSessionSettings(raw: unknown, problems: string[]): SessionSe
     domain: typeof domain === 'string' && domain !== '' ? domain : undefined,
     secure: values.secure === true,
     sameSite: sameSite as SessionSettings['sameSite'],
+    statefulDomains: (statefulDomains ?? []).filter(
+      (site): site is string => typeof site === 'string' && site !== '',
+    ),
   }
 }
 

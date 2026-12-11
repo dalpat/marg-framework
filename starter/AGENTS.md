@@ -540,23 +540,34 @@ export class Post extends Model<'posts', PostPolicy> {}
 
 ## Auth
 
-Login is built in: a session cookie for your own frontend, API tokens for scripts and apps.
+Login is built in, the Laravel Sanctum way:
+
+- **Your browser page** (same site): session cookie + CSRF. `api()` handles it.
+- **API tools and mobile apps** (Insomnia, Postman, curl): `POST /api/token`, then send
+  `Authorization: Bearer <token>`. No cookies, no CSRF headers needed.
+- `/api` uses cookies only for requests from your own site (`Origin`/`Referer` = `APP_URL`,
+  localhost on `PORT`, or `STATEFUL_DOMAINS`). Other requests: cookies ignored, none set.
+  `routes/web.ts` always uses cookies + CSRF.
 
 ### The endpoints (your code)
 
 `marg new` (`--auth=api`, the default) adds them as normal app code: `AuthController`,
-`TokenController`, and the request classes `RegisterRequest`, `LoginRequest`, `CreateTokenRequest`.
+`TokenController`, and the request classes `RegisterRequest`, `LoginRequest`, `TokenRequest`,
+`CreateTokenRequest`.
 
-| Route                       | What it does                                                   |
-| --------------------------- | -------------------------------------------------------------- |
-| `POST /api/register`        | makes the user and logs them in                                |
-| `POST /api/login`           | `{ email, password, remember }`; 5 tries a minute per email+IP |
-| `POST /api/logout`          | ends the session (with a token: deletes that token)            |
-| `GET /api/user`             | the logged-in user                                             |
-| `GET`/`POST /api/tokens`    | list / make API tokens (the token text is shown once)          |
-| `DELETE /api/tokens/:token` | revoke a token                                                 |
+| Route                       | What it does                                                           |
+| --------------------------- | ---------------------------------------------------------------------- |
+| `POST /api/register`        | makes the user (browser: also logs them in)                            |
+| `POST /api/login`           | browser login: `{ email, password, remember }`                         |
+| `POST /api/token`           | API login: `{ email, password, deviceName, abilities? }` → `{ token }` |
+| `POST /api/logout`          | ends the session (with a token: deletes that token)                    |
+| `DELETE /api/token`         | revokes the token this request uses                                    |
+| `GET /api/user`             | the logged-in user                                                     |
+| `GET`/`POST /api/tokens`    | list / make API tokens (the token text is shown once)                  |
+| `DELETE /api/tokens/:token` | revoke a token                                                         |
 
-To remove them: delete those 5 files and their routes in `routes/api.ts`. The core stays.
+Login and token: 5 tries a minute per email+IP (shared), wrong password → 422.
+To remove them: delete those 6 files and their routes in `routes/api.ts`. The core stays.
 
 ### Protect routes
 
@@ -580,9 +591,12 @@ Auth.userOrFail() // the User (a guest gets 401): use it behind the auth middlew
 Auth.id(), Auth.check(), Auth.guest(), Auth.viaRemember()
 await Auth.attempt(email, password, { remember: true }) // true: logged in (new session id)
 await Auth.login(user) // e.g. after register
+await Auth.once(email, password) // true: logged in for this request only (no session)
 await Auth.logout()
 ```
 
+- API tools and mobile apps have no session: there `attempt()` and `login()` log in for that
+  request only. They use `POST /api/token`.
 - In a request class: `this.user()`. Policies get the same user (`user.can(...)`).
 - It is `request.user` underneath, so Nest guards and Passport still work.
 
@@ -611,12 +625,15 @@ user.currentAccessToken() // the token of this request, or null
 - A request with the cookie that changes something (POST, PUT, PATCH, DELETE) must come from
   your own pages: browsers send `Sec-Fetch-Site: same-origin`, which passes. Otherwise send
   the header `X-XSRF-TOKEN` with the value of the `XSRF-TOKEN` cookie (`api()` and axios do this).
-  Failure: 403 `{"message":"CSRF token mismatch."}` and `X-CSRF-Error: token-mismatch`.
-- Requests with a Bearer token skip this check.
+  Failure: 403 `{"message":"CSRF token mismatch. Send the XSRF-TOKEN cookie's value as …"}`.
+- Frontend on another host (like `app.example.com`)? Add it to `STATEFUL_DOMAINS`.
+- API tools and Bearer-token requests never need this.
 
 ### Settings
 
-- `.env`: `APP_KEY` (signs the cookies; the app does not start without it; `marg new` sets it),
+- `.env`: `APP_URL` (your site; default `http://localhost:<PORT>`), `STATEFUL_DOMAINS` (more
+  sites that use cookies, comma list), `APP_KEY` (signs the cookies; the app does not start
+  without it; `marg new` sets it),
   `SESSION_DRIVER` (`database` or `memory`), `SESSION_LIFETIME` (minutes), `BCRYPT_ROUNDS`,
   `CACHE_LIMITER` (the cache store for rate limits; default: `CACHE_STORE`). More in `config/session.ts`.
 - Tables (in the first migrations): `sessions`, `cache` and `cache_locks`, `personal_access_tokens`.
@@ -704,7 +721,9 @@ test('a user can create a post', async ({ app }) => {
   and MySQL use a copy per worker (`<db>_test_1`, …), made and migrated by `marg test`.
 - Requests: `get`, `getJson`, `post` (form), `postJson`, `put(Json)`, `patch(Json)`,
   `delete(Json)`; `withHeader`, `withHeaders`, `withToken`, `withCookie`. Cookies are kept between
-  requests (a browser); CSRF passes on its own. A second browser: `app.newBrowser()`.
+  requests (a browser on your own site); CSRF passes on its own. A second browser: `app.newBrowser()`.
+- An API tool instead (stateless `/api`, cookies ignored): `app.asApiClient()`; `withToken()` does
+  it too. `postJson('/api/token', { email, password, deviceName })`, then `withToken(token)`.
 - Checks chain: `assertOk`, `assertCreated`, `assertNoContent`, `assertNotFound`,
   `assertUnauthorized`, `assertForbidden`, `assertUnprocessable`, `assertTooManyRequests`,
   `assertStatus(n)`, `assertInvalid(['title'])` or `({ title: 'required' })`, `assertValid`,

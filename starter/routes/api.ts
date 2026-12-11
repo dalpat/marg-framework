@@ -11,9 +11,13 @@ Route.group({ middleware: ['guest'] }, () => {
   Route.post('/login', [AuthController, 'login'])
 })
 
+// API tools and mobile apps: get a token, then send `Authorization: Bearer <token>`.
+Route.post('/token', [AuthController, 'token'])
+
 Route.group({ middleware: ['auth'] }, () => {
   Route.post('/logout', [AuthController, 'logout'])
   Route.get('/user', [AuthController, 'user'])
+  Route.delete('/token', [TokenController, 'revoke'])
 
   Route.get('/tokens', [TokenController, 'index'])
   Route.post('/tokens', [TokenController, 'store'])

@@ -19,4 +19,10 @@ export default defineConfig((env) => ({
   ),
   /** `lax` (default), `strict` or `none`. */
   sameSite: env.string('SESSION_SAME_SITE', 'lax'),
+  /**
+   * `/api` uses the session cookie only for requests from your own frontend (like Laravel
+   * Sanctum): `APP_URL`, and localhost on `PORT`. More sites here, like `app.example.com`.
+   * Other clients (Insomnia, mobile apps) use `POST /api/token`, then a Bearer token.
+   */
+  statefulDomains: env.list('STATEFUL_DOMAINS', []),
 }))

@@ -12,6 +12,7 @@ import {
   attempt,
   login,
   logout,
+  once,
   requestAuthIfAny,
 } from './request-auth.js'
 import type { CurrentUser } from './types.js'
@@ -85,14 +86,30 @@ export const Auth = {
    * Checks the email and password. When they match, logs the user in (a new session, so an old
    * session id can't be reused) and gives `true`. Hashes the password again when its bcrypt cost
    * is not `BCRYPT_ROUNDS`.
+   *
+   * On a stateless request (an `/api` request that is not from the app's own frontend, like
+   * Insomnia or a mobile app) there is no session: the user is logged in for this request only.
+   * Those clients use `POST /api/token`, then `Authorization: Bearer <token>`.
    */
   attempt(email: string, password: string, options: LoginOptions = {}): Promise<boolean> {
     return attempt(email, password, options.remember === true)
   },
 
-  /** Logs this user in: a new session cookie (and a remember-me cookie with `remember: true`). */
+  /**
+   * Logs this user in: a new session cookie (and a remember-me cookie with `remember: true`). On a
+   * stateless request: for this request only, like `attempt()`.
+   */
   login(user: CurrentUser, options: LoginOptions = {}): Promise<void> {
     return login(user, options.remember === true)
+  },
+
+  /**
+   * Checks the email and password. When they match, the user is logged in for this request only
+   * (no session, no cookie) and it gives `true`, like Laravel's `Auth::once()`. For API logins
+   * that hand out a token (`POST /api/token`).
+   */
+  once(email: string, password: string): Promise<boolean> {
+    return once(email, password)
   },
 
   /**

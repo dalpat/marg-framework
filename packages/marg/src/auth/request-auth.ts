@@ -2,6 +2,10 @@
  * Who makes each request: a Bearer token, the session cookie, the remember-me cookie, or the
  * app's own `user` hook. A global Nest guard works it out once per request (and checks CSRF), then
  * keeps the user where Nest and Passport keep it: `request.user`.
+ *
+ * Like Laravel Sanctum, an `/api` request uses the session cookie only when it comes from the
+ * app's own frontend (see `stateful.ts`). Other `/api` requests are stateless: their cookies are
+ * ignored, none are sent, there is no CSRF check, and the login is a Bearer token.
  * @internal
  */
 import type { IncomingHttpHeaders } from 'node:http'
@@ -23,6 +27,7 @@ import type { AuthOptions } from './current-user.js'
 import { Hash } from './hash.js'
 import { findAccessToken, markTokenUsed } from './personal-access-token.js'
 import { type SessionRecord, type Sessions, xsrfCookie } from './session.js'
+import type { OwnSites } from './stateful.js'
 
 /** The user model, as Marg's own code uses it. */
 export interface UserModelClass {
@@ -40,6 +45,8 @@ export interface AuthRuntime {
   readonly userModel: UserModelClass | undefined
   /** The app's own `auth.user` hook, tried when no token or session gives a user. */
   readonly findUser: AuthOptions['user']
+  /** The app's own sites: their `/api` requests use the session cookie. */
+  readonly ownSites: OwnSites
   /** `marg/testing`'s `actingAs()`: the user a test request acts as, if any. @internal */
   actingAs?: ((request: AuthHttpRequest) => Promise<ActingAs | undefined>) | undefined
 }
@@ -61,6 +68,8 @@ export interface AuthHttpRequest {
   readonly method: string
   readonly headers: IncomingHttpHeaders
   readonly ip?: string | undefined
+  readonly originalUrl?: string | undefined
+  readonly url?: string | undefined
   user?: unknown
 }
 
@@ -76,6 +85,11 @@ export class RequestAuth {
   hadCookie = false
   /** The request has `Authorization: Bearer …`: no session, no CSRF check. */
   bearer = false
+  /**
+   * The request may use the session cookie: a `routes/web.ts` route, or an `/api` request from
+   * the app's own frontend. `false`: cookies are ignored and none are sent (Laravel Sanctum).
+   */
+  stateful = true
   /** The user was logged in by the remember-me cookie on this request. */
   viaRemember = false
   /** A test's `actingAs()` gave the user. */
@@ -97,12 +111,16 @@ export class AuthenticationException extends UnauthorizedException {
   }
 }
 
-/** A cookie request failed the CSRF check: 403, `{ "message": "CSRF token mismatch." }`. */
+/** The message of a failed CSRF check: Laravel's, and what to do about it. */
+export const csrfMismatchMessage =
+  "CSRF token mismatch. Send the XSRF-TOKEN cookie's value as the X-XSRF-TOKEN header (the starter's api() helper and axios do)."
+
+/** A cookie request failed the CSRF check: 403, `{ "message": "CSRF token mismatch. …" }`. */
 export class TokenMismatchException extends ForbiddenException {
   override readonly name = 'TokenMismatchException'
 
   constructor() {
-    super({ message: 'CSRF token mismatch.' })
+    super({ message: csrfMismatchMessage })
   }
 }
 
@@ -217,11 +235,12 @@ export class AuthenticateRequests implements CanActivate {
       request.user = acting.user
     }
 
+    state.stateful = this.runtime.ownSites.isStateful(request)
     const authorization = header(request, 'authorization')
     if (authorization !== undefined && /^Bearer\s/i.test(authorization)) {
       state.bearer = true
       if (!hasUser(request)) await this.userFromToken(state, authorization.slice(7).trim())
-    } else if (this.runtime.sessions !== undefined) {
+    } else if (this.runtime.sessions !== undefined && state.stateful) {
       await this.startSession(state, this.runtime.sessions)
     }
 
@@ -352,10 +371,25 @@ function userModelFor(state: RequestAuth, method: string): UserModelClass {
   return model
 }
 
-/** Logs the user in: a new session (and the remember-me cookie when asked). */
+/** The user is logged in for this request only: no session, no cookies (Laravel's `Auth::once()`). */
+function loginForThisRequest(state: RequestAuth, user: object) {
+  setAccess(user, null)
+  state.viaRemember = false
+  state.request.user = user
+}
+
+/**
+ * Logs the user in: a new session (and the remember-me cookie when asked). A stateless request
+ * (an `/api` request not from the app's own frontend) gets no session: the user is logged in for
+ * this request only, like `Auth.once()`.
+ */
 export async function login(user: object, remember: boolean) {
   const state = currentRequestAuth('Auth.login()')
   const sessions = sessionsFor(state, 'Auth.login()')
+  if (!state.stateful) {
+    loginForThisRequest(state, user)
+    return
+  }
   // Like the CSRF check, for a browser with no cookie yet: another site may not log it in.
   const site = header(state.request, 'sec-fetch-site')
   if (
@@ -396,11 +430,14 @@ export async function login(user: object, remember: boolean) {
 
 let dummyHash: Promise<string> | undefined
 
-/** Checks the email and password; logs the user in when they match. */
-export async function attempt(email: string, password: string, remember: boolean) {
-  const state = currentRequestAuth('Auth.attempt()')
-  sessionsFor(state, 'Auth.attempt()')
-  const model = userModelFor(state, 'Auth.attempt()')
+/** The user with this email and password, or `null`. Hashes the password again when needed. */
+async function userWithPassword(
+  state: RequestAuth,
+  method: string,
+  email: string,
+  password: string,
+) {
+  const model = userModelFor(state, method)
   const user = (await model.firstWhere('email' as never, email as never)) as {
     password?: string
     save(): Promise<unknown>
@@ -409,14 +446,35 @@ export async function attempt(email: string, password: string, remember: boolean
     // Check a password anyway, so the answer takes as long as for a real user.
     dummyHash ??= Hash.make(randomString(20))
     await Hash.check(password, await dummyHash)
-    return false
+    return null
   }
-  if (!(await Hash.check(password, user.password))) return false
+  if (!(await Hash.check(password, user.password))) return null
   if (Hash.needsRehash(user.password as string)) {
     user.password = await Hash.make(password)
     await user.save()
   }
+  return user
+}
+
+/** Checks the email and password; logs the user in when they match. */
+export async function attempt(email: string, password: string, remember: boolean) {
+  const state = currentRequestAuth('Auth.attempt()')
+  sessionsFor(state, 'Auth.attempt()')
+  const user = await userWithPassword(state, 'Auth.attempt()', email, password)
+  if (user === null) return false
   await login(user, remember)
+  return true
+}
+
+/**
+ * Checks the email and password; when they match, the user is logged in for this request only
+ * (no session, no cookies), like Laravel's `Auth::once()`. For `POST /api/token`.
+ */
+export async function once(email: string, password: string) {
+  const state = currentRequestAuth('Auth.once()')
+  const user = await userWithPassword(state, 'Auth.once()', email, password)
+  if (user === null) return false
+  loginForThisRequest(state, user)
   return true
 }
 
@@ -439,7 +497,7 @@ export async function logout() {
     return
   }
   const sessions = state.runtime.sessions
-  if (sessions !== undefined && !state.bearer) {
+  if (sessions !== undefined && !state.bearer && state.stateful) {
     if (state.sessionId !== undefined) await sessions.store.destroy(state.sessionId)
     state.sessionId = sessions.newId()
     state.record = undefined
@@ -447,7 +505,12 @@ export async function logout() {
     forgetRememberCookie(state, sessions)
   }
   // Like Laravel: a new remember token, so every remember-me cookie of this user stops working.
-  if (user && typeof user.rememberToken === 'string' && user.rememberToken !== '') {
+  if (
+    state.stateful &&
+    user &&
+    typeof user.rememberToken === 'string' &&
+    user.rememberToken !== ''
+  ) {
     user.rememberToken = randomString(60)
     await user.save()
   }

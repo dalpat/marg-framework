@@ -105,13 +105,57 @@ describe('requests', () => {
   test('CSRF passes on its own, and is not switched off', async ({ app }) => {
     const user = await User.factory().create()
     ;(await app.postJson('/api/login', { email: user.email, password: 'password' })).assertOk()
-    // A cookie request that writes: same-site, so it passes.
+    // A cookie request that writes: same-origin, so it passes.
     ;(await app.postJson('/api/posts', { title: 'Mine' })).assertCreated()
-    // Another site, without the right token: refused.
-    const forged = await app
-      .withHeaders({ 'Sec-Fetch-Site': 'cross-site', 'X-XSRF-TOKEN': 'forged' })
-      .postJson('/api/posts', { title: 'Forged' })
-    forged.assertForbidden().assertJson({ message: 'CSRF token mismatch.' })
+    // From the app's own origin, but not same-origin and with a wrong token: refused.
+    const forged = await app.postJson(
+      '/api/posts',
+      { title: 'Forged' },
+      { 'Sec-Fetch-Site': 'same-site', 'X-XSRF-TOKEN': 'forged' },
+    )
+    forged.assertForbidden()
+    expect(forged.json<{ message: string }>().message).toMatch(/^CSRF token mismatch\. /)
+    // Another site's Origin: the cookies don't count there (stateless), so it is a guest.
+    const otherSite = await app.postJson(
+      '/api/posts',
+      { title: 'Forged' },
+      { Origin: 'https://evil.example', 'Sec-Fetch-Site': 'cross-site' },
+    )
+    otherSite.assertUnauthorized()
+    await app.assertDatabaseMissing('posts', { title: 'Forged' })
+  })
+
+  test('asApiClient: /api is stateless, like Insomnia: cookies ignored, none set, no CSRF', async ({
+    app,
+  }) => {
+    const user = await User.factory().create()
+    const credentials = { email: user.email, password: 'password' }
+    ;(await app.postJson('/api/login', credentials)).assertOk().assertCookie('marg_session')
+    await app.assertAuthenticated(user)
+
+    app.asApiClient()
+    // It still sends the session cookie, but /api ignores it.
+    await app.assertGuest()
+    ;(await app.getJson('/api/user')).assertUnauthorized()
+    ;(await app.postJson('/api/logout')).assertUnauthorized() // 401, not a CSRF 403
+    const login = await app.postJson('/api/login', credentials)
+    login.assertOk()
+    expect(login.headers.getSetCookie()).toEqual([])
+    ;(await app.getJson('/api/user')).assertUnauthorized()
+
+    const { plainTextToken } = await user.createToken('insomnia')
+    ;(await app.withToken(plainTextToken).postJson('/api/posts', { title: 'Hi' })).assertCreated()
+  })
+
+  test('withToken makes an API client; a new browser is a browser again', async ({ app }) => {
+    const user = await User.factory().create()
+    const { plainTextToken } = await user.createToken('cli')
+    const response = await app.withToken(plainTextToken).getJson('/api/user')
+    response.assertOk()
+    expect(response.headers.getSetCookie()).toEqual([])
+    ;(await app.newBrowser().postJson('/api/login', { email: user.email, password: 'password' }))
+      .assertOk()
+      .assertCookie('marg_session')
   })
 
   test('withCookie sends a cookie', async ({ app }) => {

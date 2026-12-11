@@ -38,16 +38,25 @@ const browserAccept = 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*
 
 let clientCount = 0
 
+/** Methods a browser sends without an `Origin` header (to the same origin). */
+const safeMethods = new Set(['GET', 'HEAD'])
+
 /**
  * Sends requests to the test app, like a browser on the app's own pages: cookies are kept
- * between requests, and it is same-site (`Sec-Fetch-Site: same-origin`, plus the `XSRF-TOKEN`
- * cookie as `X-XSRF-TOKEN`), so the CSRF check passes like it does for your frontend.
+ * between requests, and it is same-origin (`Sec-Fetch-Site: same-origin`, `Origin` on writes,
+ * plus the `XSRF-TOKEN` cookie as `X-XSRF-TOKEN`), so `/api` uses the session cookie and the
+ * CSRF check passes, like they do for your frontend.
+ *
+ * `asApiClient()` (or `withToken()`) makes it an API tool instead, like Insomnia or a mobile app:
+ * none of those browser headers, so `/api` is stateless (cookies ignored, Bearer tokens only).
  */
 export class TestClient {
   /** @internal */
   readonly id = String(++clientCount)
   private readonly headers = new Map<string, string>()
   private readonly cookies: CookieJar
+  /** Sends like an API tool (no browser headers): see `asApiClient()`. */
+  private apiClient = false
   /** @internal The user of `actingAs()`. */
   acting: { readonly user: ModelWithId; readonly abilities?: readonly string[] } | undefined
 
@@ -69,9 +78,29 @@ export class TestClient {
     return this
   }
 
-  /** Sends `Authorization: Bearer <token>` with every later request (an API token). */
+  /**
+   * Sends `Authorization: Bearer <token>` with every later request (an API token). The client is
+   * an API client from now on (see `asApiClient()`).
+   */
   withToken(token: string, type = 'Bearer'): this {
-    return this.withHeader('Authorization', `${type} ${token}`)
+    return this.asApiClient().withHeader('Authorization', `${type} ${token}`)
+  }
+
+  /**
+   * Later requests come from an API tool (Insomnia, Postman, a mobile app), not the app's own
+   * frontend: no `Origin`, `Sec-Fetch-Site` or `X-XSRF-TOKEN` headers. So `/api` is stateless,
+   * like Laravel Sanctum: cookies are ignored (it still sends them) and none are set; the login is
+   * a Bearer token from `POST /api/token`.
+   *
+   * ```ts
+   * const body = { email, password, deviceName: 'phone' }
+   * const { token } = (await app.asApiClient().postJson('/api/token', body)).json<{ token: string }>()
+   * await app.withToken(token).getJson('/api/user')
+   * ```
+   */
+  asApiClient(): this {
+    this.apiClient = true
+    return this
   }
 
   /** Sets a cookie, sent with every later request (like a browser that has it). */
@@ -170,14 +199,18 @@ export class TestClient {
   }
 
   /** The headers of the next request (without a body). */
-  private requestHeaders(json: boolean, extra: RequestHeaders = {}) {
+  private requestHeaders(method: string, json: boolean, extra: RequestHeaders = {}) {
     const headers: Record<string, string> = {
       accept: json ? 'application/json' : browserAccept,
-      'sec-fetch-site': 'same-origin',
       [clientHeader]: `${this.context.secret}.${this.id}`,
     }
-    const xsrf = this.cookies.get('XSRF-TOKEN')
-    if (xsrf !== undefined) headers['x-xsrf-token'] = xsrf
+    if (!this.apiClient) {
+      // What a browser sends from the app's own page (fetch, or a form).
+      headers['sec-fetch-site'] = 'same-origin'
+      if (!safeMethods.has(method)) headers.origin = this.context.url
+      const xsrf = this.cookies.get('XSRF-TOKEN')
+      if (xsrf !== undefined) headers['x-xsrf-token'] = xsrf
+    }
     const cookie = this.cookies.header()
     if (cookie !== undefined) headers.cookie = cookie
     for (const [name, value] of this.headers) headers[name] = value
@@ -192,7 +225,7 @@ export class TestClient {
     json: boolean,
     extra: RequestHeaders | undefined,
   ): Promise<TestResponse> {
-    const headers = this.requestHeaders(json, extra)
+    const headers = this.requestHeaders(method, json, extra)
     let body: string | undefined
     if (data !== undefined) {
       if (json) {
@@ -220,14 +253,17 @@ export class TestClient {
   /** The user the app would see on the next request: Marg's own login check, run on its headers. */
   private async currentUser(): Promise<object | null> {
     const runtime = this.context.facades.boundValue(authRuntimeToken) as AuthRuntime
-    const headers = this.requestHeaders(true)
+    const headers = this.requestHeaders('GET', true)
+    // An `/api` request: an API client's cookies don't count there.
+    headers.host = new URL(this.context.url).host
     const request: AuthHttpRequest & { header(name: string): string | undefined } = {
       method: 'GET',
       headers,
       ip: '127.0.0.1',
+      originalUrl: '/api',
       header: (name: string) => headers[name.toLowerCase()],
     }
-    const extra = { path: '/', query: {} }
+    const extra = { path: '/api', query: {} }
     const response = { setHeader: () => undefined, getHeader: () => undefined }
     const context = {
       getType: () => 'http',

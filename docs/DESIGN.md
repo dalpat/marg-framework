@@ -564,6 +564,17 @@ Decided 2026-12-10, after checking Laravel PHP, Rust and Go.
 - **The `auth` middleware** accepts a session or a token. Guests get **401 JSON** on API routes.
 - The current user fills `request.user` (the same place Nest and Passport use), so step 6's `this.user()` and `user.can()` use it.
 
+**Stateful vs stateless, the Laravel Sanctum way** (decided 2026-12-11):
+
+| Request                                                                  | Cookies + CSRF          | Login with                                                 |
+| ------------------------------------------------------------------------ | ----------------------- | ---------------------------------------------------------- |
+| `routes/web.ts`                                                          | always                  | session cookie                                             |
+| `/api` from the app's **own frontend** (Origin/Referer matches the app)  | yes                     | session cookie                                             |
+| `/api` from **anything else** (Insomnia, Postman, mobile, other servers) | **no**, cookies ignored | `Authorization: Bearer <token>` from **`POST /api/token`** |
+
+- API tools never need CSRF headers. Cookies only count when they come from the app's own site, which is also safer.
+- The app's own sites come from `APP_URL` (plus a configurable list, like Sanctum's stateful domains).
+
 **A choice on top, like Laravel's Breeze / Fortify / Jetstream:**
 
 - `marg new my-app --auth=api` (**default**): the starter gets ready endpoints as normal app code you own: `/api/register`, `/api/login`, `/api/logout`, `/api/user`. Login is rate-limited (5 tries a minute per email + IP).
@@ -782,6 +793,7 @@ docs/                   framework docs (shipped inside the package too)
 - Testing (2026-12-10): **`test('…', async ({ app }) => …)`** from `marg/testing`; `tests/feature`, `tests/unit`, `marg test`; transaction per test, SQLite in memory, PG/MySQL copy per worker; same-site test client (CSRF passes); time travel; `Log.fake()` (section 16).
 - Frontend (2026-12-10): **`--frontend=react` (default) or `none`**; **Inertia optional, never enforced**; code in `resources/js`; React + TS + Vite + Tailwind; **`marg dev`** = backend + Vite on one URL; **`marg build`** → `public/build`, served by the backend with SPA fallback; starter `api()` helper; `npm run check` (section 12).
 - Cache and Log (2026-12-10): stores **database** (default), **memory**, **redis**; lifetimes as typed strings (`'10 minutes'`) or seconds, `forever` allowed; atomic locks; no tags; `Log` configured by `.env` only (`LOG_LEVEL`, `LOG_FORMAT`, `LOG_CHANNEL`), request id on every line, 5xx logged, same output as Nest's `Logger` (section 7).
+- API statefulness (2026-12-11): **Sanctum way**: `routes/web.ts` always cookies + CSRF; `/api` uses cookies + CSRF only for the app's own frontend, everything else is stateless with Bearer tokens from `POST /api/token` (section 13).
 - Auth (2026-12-10): **core always there** (`Auth` facade, database sessions, bcrypt, CSRF, Sanctum-style tokens, `auth` middleware with 401 JSON); **`marg new --auth=api` by default** (ready endpoints as app code), `--auth=none` for core only; verification, reset and social login after mail (section 13).
 - Responses (2026-12-10): **no resource classes** and **no generated API client** (frontend stays free; a client may come later as an optional add-on); paginator stays flat camelCase and gains page URLs (sections 11, 12).
 - Requests and policies (2026-12-10): **typed rule builder**, **only validated fields**, **required `authorize()`**, Laravel's **422 JSON**; policies linked in the model's **`extends Model<'posts', PostPolicy>`** line, **typed `await user.can('update', post)`**, async + injectable policies, per-policy and **app-wide `before()`**, **no gates** (section 10).

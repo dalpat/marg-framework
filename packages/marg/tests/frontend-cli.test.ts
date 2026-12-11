@@ -49,7 +49,13 @@ function copyApp() {
 function runMarg(folder: string, command: string, port: number) {
   const child = spawn(process.execPath, [margCommand, command], {
     cwd: folder,
-    env: { ...process.env, PORT: String(port), APP_ENV: 'testing', LOG_LEVEL: 'warning' },
+    env: {
+      ...process.env,
+      PORT: String(port),
+      APP_ENV: 'testing',
+      LOG_LEVEL: 'warning',
+      APP_KEY: 'base64:aGVsbG8tbWFyZy10aGlzLWlzLWEtdGVzdC1rZXktMzI=',
+    },
     stdio: ['ignore', 'pipe', 'pipe'],
     detached: true,
   })
@@ -179,6 +185,22 @@ test('marg dev: one URL for the app and Vite; a backend restart keeps Vite and h
   )
   const unknownApi = await fetch(`${url}/api/nope`, { headers: html })
   expect(unknownApi.status).toBe(404)
+
+  // Through marg dev, the app still knows its own frontend (PORT, and the Host it passes on):
+  // its /api requests get the session cookie; a tool with no Origin and another site get none.
+  const sessionCookie = (response: Response) =>
+    response.headers.getSetCookie().some((cookie) => cookie.startsWith('marg_session='))
+  for (const origin of [url, `http://127.0.0.1:${port}`]) {
+    expect(sessionCookie(await fetch(`${url}/api/hello`, { headers: { origin } })), origin).toBe(
+      true,
+    )
+  }
+  expect(sessionCookie(await fetch(`${url}/api/hello`, { headers: { referer: `${url}/` } }))).toBe(
+    true,
+  )
+  expect((await fetch(`${url}/api/hello`)).headers.getSetCookie()).toEqual([])
+  const otherSite = await fetch(`${url}/api/hello`, { headers: { origin: 'https://evil.example' } })
+  expect(otherSite.headers.getSetCookie()).toEqual([])
 
   // The browser's hot reload connection.
   const socket = new WebSocket(`ws://localhost:${port}/build/`, 'vite-hmr')

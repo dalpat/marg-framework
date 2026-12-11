@@ -68,9 +68,9 @@ describe('marg test in a new app', () => {
 
   test("runs the starter's example tests", { timeout: 120_000 }, () => {
     const { status, output } = margTest(folder)
-    // hello (1), auth (5) and the unit example (1).
+    // hello (1), auth (6) and the unit example (1).
     expect(output).toMatch(/Test Files\s+3 passed \(3\)/)
-    expect(output).toMatch(/Tests\s+7 passed \(7\)/)
+    expect(output).toMatch(/Tests\s+8 passed \(8\)/)
     expect(status).toBe(0)
   })
 

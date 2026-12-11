@@ -11,6 +11,7 @@ import { join, resolve } from 'node:path'
 import { hash, parseOptions } from '@node-rs/bcrypt'
 import { sql } from 'kysely'
 import { afterAll, beforeAll, beforeEach, describe, expect, test, vi } from 'vitest'
+import { csrfMismatchMessage } from '../src/auth/request-auth.js'
 import { pruneTokens } from '../src/cli/database.js'
 import { ConfigError } from '../src/core/config.js'
 import { type RunningApp, startApp } from '../src/core/index.js'
@@ -90,6 +91,14 @@ Route.get('/whoami', [NoteController, 'whoami'])
 Route.patch('/notes/:note', [NoteController, 'update'])
 `
 
+/** routes/web.ts: always stateful (session cookie + CSRF), whoever sends the request. */
+const webRoutes = `import { Route } from 'marg/http'
+import { AuthController } from '../src/http/controllers/AuthController.js'
+import { NoteController } from '../src/http/controllers/NoteController.js'
+Route.get('/web/whoami', [NoteController, 'whoami'])
+Route.post('/web/login', [AuthController, 'login']).middleware('guest')
+`
+
 /** A copy of the starter (as `marg new --auth=api` makes it), with the extra files. */
 function copyStarter() {
   const folder = join(
@@ -106,6 +115,7 @@ function copyStarter() {
   }
   const routes = join(folder, 'routes/api.ts')
   writeFileSync(routes, `${readFileSync(routes, 'utf8')}${extraRoutes}`)
+  writeFileSync(join(folder, 'routes/web.ts'), webRoutes)
   return folder
 }
 
@@ -149,15 +159,19 @@ interface Answer {
 }
 
 /**
- * A client that keeps cookies, like a browser. `site` is its `Sec-Fetch-Site` header (`null`:
- * none, like curl or an old browser).
+ * A client that keeps cookies, like a browser (or Insomnia with its cookie jar). `site` is its
+ * `Sec-Fetch-Site` header (`null`: none, like curl, Insomnia or an old browser); `origin` and
+ * `referer` its `Origin` and `Referer` headers (`null`: none). Paths are under `/api`, except
+ * `/web/...` (routes/web.ts).
  */
 class Client {
   readonly cookies = new Map<string, string>()
+  origin: string | null = null
+  referer: string | null = null
 
   constructor(
     private readonly baseUrl: string,
-    public site: 'same-origin' | 'same-site' | 'cross-site' | null = 'same-origin',
+    public site: 'same-origin' | 'same-site' | 'cross-site' | 'none' | null = 'same-origin',
   ) {}
 
   async send(
@@ -169,12 +183,15 @@ class Client {
     const cookie = [...this.cookies]
       .map(([name, value]) => `${name}=${encodeURIComponent(value)}`)
       .join('; ')
-    const response = await fetch(`${this.baseUrl}/api${path}`, {
+    const prefix = path.startsWith('/web/') ? '' : '/api'
+    const response = await fetch(`${this.baseUrl}${prefix}${path}`, {
       method,
       headers: {
         accept: 'application/json',
         'content-type': 'application/json',
         ...(this.site === null ? {} : { 'sec-fetch-site': this.site }),
+        ...(this.origin === null ? {} : { origin: this.origin }),
+        ...(this.referer === null ? {} : { referer: this.referer }),
         ...(cookie === '' ? {} : { cookie }),
         ...headers,
       },
@@ -222,6 +239,8 @@ for (const database of testDatabases()) {
       vi.stubEnv('BCRYPT_ROUNDS', '4')
       vi.stubEnv('SESSION_DRIVER', 'database')
       vi.stubEnv('CACHE_LIMITER', 'database')
+      vi.stubEnv('APP_URL', 'https://marg.example.test')
+      vi.stubEnv('STATEFUL_DOMAINS', 'spa.example.test, http://localhost:5173')
       app = await startApp(join(appFolder, 'bootstrap/app.ts'), { port: 0, logs: false })
     })
 
@@ -397,18 +416,20 @@ for (const database of testDatabases()) {
       expect(parseOptions(stored.password).cost).toBe(4)
     })
 
-    test('CSRF: a cookie request from another site needs the X-XSRF-TOKEN header', async () => {
+    test('CSRF: a stateful cookie request needs Sec-Fetch-Site same-origin or X-XSRF-TOKEN', async () => {
       const { browser } = await register()
+      // The app's own page, in a browser without Sec-Fetch-Site (old Safari): Origin decides.
+      browser.site = null
+      browser.origin = app.url
 
-      browser.site = 'cross-site'
       const blocked = await browser.send('POST', '/tokens', { name: 'cli' })
       expect(blocked.status).toBe(403)
-      expect(blocked.body).toEqual({ message: 'CSRF token mismatch.' })
+      expect(blocked.body).toEqual({ message: csrfMismatchMessage })
+      expect(csrfMismatchMessage).toMatch(/^CSRF token mismatch\. Send the XSRF-TOKEN cookie/)
       expect(blocked.headers.get('x-csrf-error')).toBe('token-mismatch')
       expect(await DB.kysely().selectFrom('personal_access_tokens').selectAll().execute()).toEqual(
         [],
       )
-
       const wrongToken = await browser.send(
         'POST',
         '/tokens',
@@ -416,37 +437,202 @@ for (const database of testDatabases()) {
         { 'x-xsrf-token': 'x' },
       )
       expect(wrongToken.status).toBe(403)
-      const withToken = await browser.send('POST', '/tokens', { name: 'cli' }, browser.xsrf())
-      expect(withToken.status).toBe(201)
-
-      // Old browsers and other clients send no Sec-Fetch-Site: the header decides.
-      browser.site = null
+      expect((await browser.send('POST', '/tokens', { name: 'cli' }, browser.xsrf())).status).toBe(
+        201,
+      )
+      // A subdomain in STATEFUL_DOMAINS is same-site, not same-origin: it needs the header too.
+      browser.origin = 'https://spa.example.test'
+      browser.site = 'same-site'
       expect((await browser.send('POST', '/tokens', { name: 'cli' })).status).toBe(403)
       expect((await browser.send('POST', '/tokens', { name: 'cli' }, browser.xsrf())).status).toBe(
         201,
       )
-
       // Same origin passes with no header; safe methods are never checked.
+      browser.origin = null
       browser.site = 'same-origin'
       expect((await browser.send('POST', '/tokens', { name: 'cli' })).status).toBe(201)
-      browser.site = 'cross-site'
+      browser.origin = app.url
+      browser.site = null
       expect((await browser.send('GET', '/user')).status).toBe(200)
     })
 
-    test('CSRF: another site cannot log a browser in; a client with no cookies (curl) can', async () => {
-      await register()
-      const victim = new Client(app.url, 'cross-site')
-      const forged = await victim.send('POST', '/login', { email: 'asha@example.com', password })
-      expect(forged.status).toBe(403)
-      expect(forged.headers.get('x-csrf-error')).toBe('token-mismatch')
+    test('stateful /api is for the own frontend only: another site gets no cookie login', async () => {
+      const { browser } = await register()
+      // A forged request from another site, with the victim's cookies: they are ignored.
+      const forged = new Client(app.url, 'cross-site')
+      for (const [name, value] of browser.cookies) forged.cookies.set(name, value)
+      forged.origin = 'https://evil.example'
+      const created = await forged.send('POST', '/tokens', { name: 'stolen' }, browser.xsrf())
+      expect(created.status).toBe(401)
+      expect(created.body).toEqual({ message: 'Unauthenticated.' })
+      expect(created.headers.getSetCookie()).toEqual([])
+      expect((await forged.send('GET', '/user')).status).toBe(401)
+      expect(await DB.kysely().selectFrom('personal_access_tokens').selectAll().execute()).toEqual(
+        [],
+      )
+      // Origin wins over Sec-Fetch-Site; `Origin: null` (a sandboxed page) is another site too.
+      forged.site = 'same-origin'
+      expect((await forged.send('GET', '/user')).status).toBe(401)
+      forged.origin = 'null'
+      expect((await forged.send('GET', '/user')).status).toBe(401)
+      // A Referer from another site (no Origin on a GET) is stateless too.
+      forged.origin = null
+      forged.site = null
+      forged.referer = 'https://evil.example/page'
+      expect((await forged.send('GET', '/user')).status).toBe(401)
 
+      // Another site cannot log a browser in: no session is made.
+      const victim = new Client(app.url, 'cross-site')
+      victim.origin = 'https://evil.example'
+      const login = await victim.send('POST', '/login', { email: 'asha@example.com', password })
+      expect(login.headers.getSetCookie()).toEqual([])
+      expect(victim.cookies.size).toBe(0)
+      expect(await DB.kysely().selectFrom('sessions').selectAll().execute()).toHaveLength(1)
+
+      // The own sites: the request's own host, APP_URL, STATEFUL_DOMAINS, a Referer from them,
+      // and the browser's address bar (Sec-Fetch-Site: none).
+      const own = new Client(app.url, null)
+      for (const [name, value] of browser.cookies) own.cookies.set(name, value)
+      for (const origin of [
+        app.url,
+        'https://marg.example.test',
+        'https://spa.example.test',
+        'http://localhost:5173',
+      ]) {
+        own.origin = origin
+        expect((await own.send('GET', '/user')).status, origin).toBe(200)
+      }
+      own.origin = 'http://localhost:5174'
+      expect((await own.send('GET', '/user')).status).toBe(401)
+      own.origin = null
+      own.referer = `${app.url}/dashboard`
+      expect((await own.send('GET', '/user')).status).toBe(200)
+      own.referer = null
+      own.site = 'none'
+      expect((await own.send('GET', '/user')).status).toBe(200)
+    })
+
+    test('stateless /api (Insomnia, curl): cookies ignored, none sent, no CSRF; Bearer from POST /api/token', async () => {
+      // No Origin, Referer or Sec-Fetch-Site, but a cookie jar: like Insomnia.
+      const insomnia = new Client(app.url, null)
+      const registered = await insomnia.send('POST', '/register', {
+        name: 'Asha',
+        email: 'asha@example.com',
+        password,
+        passwordConfirmation: password,
+      })
+      expect(registered.status).toBe(201)
+      expect(registered.body).toMatchObject({ email: 'asha@example.com' })
+      expect(registered.body).not.toHaveProperty('token')
+      expect(registered.headers.getSetCookie()).toEqual([])
+      expect(await DB.kysely().selectFrom('sessions').selectAll().execute()).toEqual([])
+      expect((await insomnia.send('GET', '/user')).status).toBe(401)
+
+      // A browser's session cookie, sent by the tool, is ignored: no login, and no CSRF error.
+      const { browser } = await register(new Client(app.url), 'ravi@example.com')
+      for (const [name, value] of browser.cookies) insomnia.cookies.set(name, value)
+      const withCookie = await insomnia.send('POST', '/logout')
+      expect(withCookie.status).toBe(401)
+      expect(withCookie.headers.getSetCookie()).toEqual([])
+      expect((await browser.send('GET', '/user')).status).toBe(200) // still logged in
+
+      // POST /api/login checks the password but makes no session (login for this request only).
+      const login = await insomnia.send('POST', '/login', { email: 'asha@example.com', password })
+      expect(login.status).toBe(200)
+      expect(login.headers.getSetCookie()).toEqual([])
+      expect((await insomnia.send('GET', '/user')).status).toBe(401)
+
+      // The API login: POST /api/token.
+      const wrong = await insomnia.send('POST', '/token', {
+        email: 'asha@example.com',
+        password: 'nope',
+        deviceName: 'insomnia',
+      })
+      expect(wrong.status).toBe(422)
+      expect(wrong.body).toEqual({
+        message: 'These credentials do not match our records.',
+        errors: { email: ['These credentials do not match our records.'] },
+      })
+      const missing = await insomnia.send('POST', '/token', { email: 'asha@example.com', password })
+      expect(missing.status).toBe(422)
+      expect((missing.body as { errors: object }).errors).toHaveProperty('deviceName')
+      const issued = await insomnia.send('POST', '/token', {
+        email: 'asha@example.com',
+        password,
+        deviceName: 'insomnia',
+        abilities: ['posts:read'],
+      })
+      expect(issued.status).toBe(201)
+      expect(issued.headers.getSetCookie()).toEqual([])
+      const { token } = issued.body as { token: string }
+      expect(issued.body).toMatchObject({ name: 'insomnia', abilities: ['posts:read'] })
+      const bearer = { authorization: `Bearer ${token}` }
+      const me = await insomnia.send('GET', '/user', undefined, bearer)
+      expect(me.status).toBe(200)
+      expect(me.body).toMatchObject({ email: 'asha@example.com' })
+      expect((await insomnia.send('GET', '/whoami', undefined, bearer)).body).toMatchObject({
+        canRead: true,
+        canWrite: false,
+        token: 'insomnia',
+      })
+      // The guest middleware still works: a token user is logged in.
+      expect((await insomnia.send('POST', '/register', {}, bearer)).status).toBe(403)
+
+      // DELETE /api/token revokes the token the request uses; a session has none.
+      expect((await browser.send('DELETE', '/token')).status).toBe(404)
+      expect((await insomnia.send('DELETE', '/token', undefined, bearer)).status).toBe(204)
+      expect((await insomnia.send('GET', '/user', undefined, bearer)).status).toBe(401)
+      // Default abilities: everything.
+      const full = await insomnia.send('POST', '/token', {
+        email: 'asha@example.com',
+        password,
+        deviceName: 'phone',
+      })
+      expect(full.body).toMatchObject({ abilities: ['*'] })
+    })
+
+    test('POST /api/token shares the login rate limit: 5 tries a minute per email + IP', async () => {
+      await register()
+      const tool = new Client(app.url, null)
+      const tryToken = (pass: string) =>
+        tool.send('POST', '/token', {
+          email: 'asha@example.com',
+          password: pass,
+          deviceName: 'x',
+        })
+      for (let attempt = 1; attempt <= 5; attempt += 1) {
+        expect((await tryToken('wrong')).status, `attempt ${attempt}`).toBe(422)
+      }
+      const blocked = await tryToken(password)
+      expect(blocked.status).toBe(429)
+      expect(blocked.body).toEqual({
+        message: expect.stringMatching(/^Too many login attempts\./),
+      })
+      const login = await tool.send('POST', '/login', { email: 'asha@example.com', password })
+      expect(login.status).toBe(429)
+    })
+
+    test('routes/web.ts is always stateful: cookies and CSRF, even from a tool with no Origin', async () => {
+      await register()
       const curl = new Client(app.url, null)
-      expect(
-        (await curl.send('POST', '/login', { email: 'asha@example.com', password })).status,
-      ).toBe(200)
-      // From now on curl has cookies, so unsafe requests need the header, like a browser.
-      expect((await curl.send('POST', '/logout')).status).toBe(403)
-      expect((await curl.send('POST', '/logout', undefined, curl.xsrf())).status).toBe(204)
+      const login = await curl.send('POST', '/web/login', { email: 'asha@example.com', password })
+      expect(login.status).toBe(200)
+      expect(curl.cookies.has('marg_session')).toBe(true)
+      expect((await curl.send('GET', '/web/whoami')).body).toMatchObject({
+        email: 'asha@example.com',
+      })
+      // With the cookie, a write needs CSRF proof.
+      const again = await curl.send('POST', '/web/login', { email: 'asha@example.com', password })
+      expect(again.status).toBe(403)
+      expect(again.body).toEqual({ message: csrfMismatchMessage })
+      // Another site cannot log a browser in on a web route either.
+      const victim = new Client(app.url, 'cross-site')
+      victim.origin = 'https://evil.example'
+      const forged = await victim.send('POST', '/web/login', {
+        email: 'asha@example.com',
+        password,
+      })
+      expect(forged.status).toBe(403)
     })
 
     test('API tokens: create, use, abilities, revoke, stored as SHA-256; Bearer skips CSRF', async () => {

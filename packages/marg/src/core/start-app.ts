@@ -22,6 +22,7 @@ import {
   type UserModelClass,
 } from '../auth/request-auth.js'
 import { readSessionSettings, Sessions } from '../auth/session.js'
+import { OwnSites } from '../auth/stateful.js'
 import { RateLimiterManager } from '../cache/rate-limiter.js'
 import { CacheManager, type CacheStoreName } from '../cache/repository.js'
 import { DatabaseManager } from '../db/manager.js'
@@ -264,6 +265,12 @@ async function bootApp(bootstrapFile: string, mode: BootMode, testing: TestingSt
         | UserModelClass
         | undefined,
       findUser: app.options.auth?.user,
+      // `/api` requests from these sites use the session cookie; others are stateless (Sanctum).
+      ownSites: new OwnSites(
+        config.app.url,
+        config.app.port,
+        sessions?.settings.statefulDomains ?? [],
+      ),
     }
     facades.bind(authRuntimeToken, authRuntime)
     const rateLimiter = new RateLimiterManager(cache.store(config.cache.limiter as CacheStoreName))

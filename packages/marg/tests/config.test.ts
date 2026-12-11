@@ -28,7 +28,13 @@ afterEach(() => {
 })
 
 test('Config reads every config file, with values from .env', () => {
-  expect(Config.app).toEqual({ name: 'Fixture App', env: 'staging', debug: true, port: 3000 })
+  expect(Config.app).toEqual({
+    name: 'Fixture App',
+    env: 'staging',
+    debug: true,
+    port: 3000,
+    url: 'http://localhost:3000',
+  })
   expect(Config.services).toEqual({
     stripe: { key: 'sk_test_fixture', timeoutSeconds: 2.5, webhookSecret: undefined },
     cors: { origins: ['a.test', 'b.test'] },
@@ -103,6 +109,28 @@ test('bad or missing values stop the app with one error that lists every problem
   )
 })
 
+test('APP_URL: the default follows PORT; a value that is not an http(s) URL stops the app', async () => {
+  vi.stubEnv('APP_URL', 'example.com')
+  await expect(startApp(fixtureApp, quietly)).rejects.toThrow(
+    `app.url (APP_URL) must be the app's address, like http://localhost:3000, got "example.com" (config/app.ts)`,
+  )
+  vi.stubEnv('APP_URL', '')
+  vi.stubEnv('PORT', '4123')
+  const started = await startApp(fixtureApp, quietly)
+  try {
+    expect(Config.app.url).toBe('http://localhost:4123')
+  } finally {
+    await started.close()
+  }
+  vi.stubEnv('APP_URL', 'https://blog.example.com')
+  const withUrl = await startApp(fixtureApp, quietly)
+  try {
+    expect(Config.app.url).toBe('https://blog.example.com')
+  } finally {
+    await withUrl.close()
+  }
+})
+
 test('the app listens on PORT from the config; the port start option overrides it', async () => {
   const port = await freePort()
   vi.stubEnv('PORT', String(port))
@@ -126,7 +154,13 @@ test("without config/app.ts, Marg's defaults apply", async () => {
 
   const defaults = await startApp(join(fixtures, 'no-config-app/bootstrap/app.ts'), quietly)
   try {
-    expect(Config.app).toEqual({ name: 'Marg', env: 'production', debug: false, port: 3000 })
+    expect(Config.app).toEqual({
+      name: 'Marg',
+      env: 'production',
+      debug: false,
+      port: 3000,
+      url: 'http://localhost:3000',
+    })
   } finally {
     await defaults.close()
   }

@@ -1,4 +1,7 @@
-/** The small parts of login: passwords, the app key, cookies, `key:generate` and the rate limiter. */
+/**
+ * The small parts of login: passwords, the app key, cookies, `key:generate`, the rate limiter and
+ * which requests are stateful (Sanctum's stateful domains).
+ */
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -6,6 +9,8 @@ import { afterEach, expect, test, vi } from 'vitest'
 import { appKeyProblem, generateAppKey, keyBytes } from '../src/auth/app-key.js'
 import { cookieHeader, readCookies } from '../src/auth/cookies.js'
 import { Hash } from '../src/auth/index.js'
+import { readSessionSettings } from '../src/auth/session.js'
+import { OwnSites } from '../src/auth/stateful.js'
 import { MemoryStore, RateLimiterManager, Repository } from '../src/cache/index.js'
 import { keyGenerate, withEnvValue } from '../src/cli/key.js'
 import { TooManyRequestsException } from '../src/http/index.js'
@@ -128,4 +133,75 @@ test('TooManyRequestsException: 429 with the message and Retry-After', () => {
   expect(error.getStatus()).toBe(429)
   expect(error.getResponse()).toEqual({ message: 'Slow down.' })
   expect(error.headers).toEqual({ 'Retry-After': '42' })
+})
+
+test('stateful requests: web routes always; /api only from the own sites (APP_URL, localhost on PORT, STATEFUL_DOMAINS, the same host)', () => {
+  const sites = new OwnSites('https://Example.com', 3000, [
+    'app.example.com',
+    'https://admin.example.com:8443/',
+    ' ',
+  ])
+  expect(sites.list()).toEqual([
+    'example.com',
+    'localhost:3000',
+    '127.0.0.1:3000',
+    '[::1]:3000',
+    'app.example.com',
+    'admin.example.com:8443',
+  ])
+  const check = (url: string, headers: Record<string, string> = {}) =>
+    sites.isStateful({ originalUrl: url, headers })
+
+  // Web routes (outside /api): always, whoever asks.
+  expect(check('/dashboard')).toBe(true)
+  expect(check('/apiary', { origin: 'https://evil.example' })).toBe(true)
+  // /api with no Origin, Referer or Sec-Fetch-Site (curl, Insomnia, Postman, a mobile app): no.
+  expect(check('/api/user')).toBe(false)
+  expect(check('/API/user?x=1')).toBe(false)
+  expect(check('/api')).toBe(false)
+  // Origin first.
+  expect(check('/api/user', { origin: 'https://example.com' })).toBe(true)
+  expect(check('/api/user', { origin: 'http://example.com' })).toBe(true) // the scheme is not checked, like Sanctum
+  expect(check('/api/user', { origin: 'https://app.example.com' })).toBe(true)
+  expect(check('/api/user', { origin: 'https://admin.example.com:8443' })).toBe(true)
+  expect(check('/api/user', { origin: 'https://admin.example.com' })).toBe(false)
+  expect(check('/api/user', { origin: 'http://localhost:3000' })).toBe(true)
+  expect(check('/api/user', { origin: 'http://127.0.0.1:3000' })).toBe(true)
+  expect(check('/api/user', { origin: 'http://[::1]:3000' })).toBe(true)
+  expect(check('/api/user', { origin: 'http://localhost:5173' })).toBe(false)
+  expect(check('/api/user', { origin: 'https://evil.example' })).toBe(false)
+  expect(check('/api/user', { origin: 'https://example.com.evil.example' })).toBe(false)
+  expect(check('/api/user', { origin: 'null' })).toBe(false)
+  expect(
+    check('/api/user', { origin: 'https://evil.example', 'sec-fetch-site': 'same-origin' }),
+  ).toBe(false)
+  // The same host as the request (the Host header): same origin, wherever the app runs.
+  expect(check('/api/user', { origin: 'http://myapp.test:9000', host: 'myapp.test:9000' })).toBe(
+    true,
+  )
+  expect(check('/api/user', { origin: 'https://myapp.test', host: 'myapp.test:443' })).toBe(true)
+  expect(check('/api/user', { origin: 'https://evil.example', host: 'myapp.test' })).toBe(false)
+  // No Origin: the Referer.
+  expect(check('/api/user', { referer: 'https://example.com/posts?page=2' })).toBe(true)
+  expect(check('/api/user', { referer: 'https://evil.example/' })).toBe(false)
+  expect(check('/api/user', { referer: 'not a url' })).toBe(false)
+  // Neither: Sec-Fetch-Site `same-origin` (a fetch) or `none` (the address bar).
+  expect(check('/api/user', { 'sec-fetch-site': 'same-origin' })).toBe(true)
+  expect(check('/api/user', { 'sec-fetch-site': 'none' })).toBe(true)
+  expect(check('/api/user', { 'sec-fetch-site': 'same-site' })).toBe(false)
+  expect(check('/api/user', { 'sec-fetch-site': 'cross-site' })).toBe(false)
+})
+
+test('session.statefulDomains: a list (or a comma list) of hosts', () => {
+  const problems: string[] = []
+  expect(readSessionSettings({}, problems).statefulDomains).toEqual([])
+  expect(
+    readSessionSettings({ statefulDomains: 'a.example.com, localhost:5173,' }, problems)
+      .statefulDomains,
+  ).toEqual(['a.example.com', 'localhost:5173'])
+  expect(problems).toEqual([])
+  readSessionSettings({ statefulDomains: 5 }, problems)
+  expect(problems).toEqual([
+    "session.statefulDomains (STATEFUL_DOMAINS) must be a list of hosts, like ['app.example.com', 'localhost:5173'], got 5 (config/session.ts)",
+  ])
 })
