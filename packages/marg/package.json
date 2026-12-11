@@ -1,8 +1,35 @@
 {
   "name": "marg",
-  "version": "0.0.0",
-  "description": "Marg: the Laravel way of working, on NestJS.",
+  "version": "0.1.0",
+  "description": "The Laravel way of working, on NestJS: route files, models, migrations, requests, policies, auth, a CLI and one-deploy React, in TypeScript.",
+  "keywords": [
+    "marg",
+    "nestjs",
+    "nest",
+    "laravel",
+    "framework",
+    "typescript",
+    "orm",
+    "kysely",
+    "migrations",
+    "validation",
+    "auth",
+    "cli",
+    "full-stack",
+    "react",
+    "vite"
+  ],
+  "homepage": "https://github.com/OWNER/marg#readme",
+  "bugs": {
+    "url": "https://github.com/OWNER/marg/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/OWNER/marg.git",
+    "directory": "packages/marg"
+  },
   "license": "MIT",
+  "author": "Dalpat Singh",
   "type": "module",
   "bin": {
     "marg": "./dist/cli/bin.js"
@@ -55,35 +82,28 @@
     "./vite": {
       "types": "./dist/vite/index.d.ts",
       "default": "./dist/vite/index.js"
-    }
+    },
+    "./package.json": "./package.json"
   },
   "files": [
     "dist",
     "src",
-    "starter"
+    "starter",
+    "CHANGELOG.md"
   ],
+  "engines": {
+    "node": ">=24"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
   "scripts": {
     "build": "tsc --build && node scripts/copy-starter.js"
   },
-  "devDependencies": {
-    "@faker-js/faker": "10.6.0",
-    "@nestjs/common": "12.6.3",
-    "@nestjs/config": "12.1.1",
-    "@nestjs/core": "12.6.3",
-    "@nestjs/platform-express": "12.6.3",
-    "@types/better-sqlite3": "9.6.0",
-    "@types/pg": "8.23.1",
-    "better-sqlite3": "13.2.0",
-    "mysql2": "3.26.3",
-    "pg": "8.23.1",
-    "redis": "6.4.0",
-    "reflect-metadata": "0.2.2",
-    "rxjs": "7.8.2",
-    "vite": "8.4.2",
-    "vitest": "5.1.2"
-  },
-  "engines": {
-    "node": ">=24"
+  "dependencies": {
+    "@node-rs/bcrypt": "2.0.0",
+    "kysely": "0.29.9",
+    "oxc-parser": "0.162.0"
   },
   "peerDependencies": {
     "@faker-js/faker": "10.6.0",
@@ -99,11 +119,6 @@
     "rxjs": "7.8.2",
     "vite": "8.4.2",
     "vitest": "5.1.2"
-  },
-  "dependencies": {
-    "@node-rs/bcrypt": "2.0.0",
-    "kysely": "0.29.9",
-    "oxc-parser": "0.162.0"
   },
   "peerDependenciesMeta": {
     "@faker-js/faker": {
@@ -127,5 +142,22 @@
     "vitest": {
       "optional": true
     }
+  },
+  "devDependencies": {
+    "@faker-js/faker": "10.6.0",
+    "@nestjs/common": "12.6.3",
+    "@nestjs/config": "12.1.1",
+    "@nestjs/core": "12.6.3",
+    "@nestjs/platform-express": "12.6.3",
+    "@types/better-sqlite3": "9.6.0",
+    "@types/pg": "8.23.1",
+    "better-sqlite3": "13.2.0",
+    "mysql2": "3.26.3",
+    "pg": "8.23.1",
+    "redis": "6.4.0",
+    "reflect-metadata": "0.2.2",
+    "rxjs": "7.8.2",
+    "vite": "8.4.2",
+    "vitest": "5.1.2"
   }
 }

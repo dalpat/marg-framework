@@ -1,0 +1,89 @@
+# Lint, build and test on every push to main and every pull request.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Node ${{ matrix.node }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        node: [24, 26]
+    steps:
+      - uses: actions/checkout@v5
+      # No version given: pnpm/action-setup reads `packageManager` from package.json.
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v5
+        with:
+          node-version: ${{ matrix.node }}
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm lint
+      - run: pnpm build
+      - run: pnpm test
+
+  # The same tests, also on PostgreSQL, MySQL and Redis (like docker-compose.yml locally).
+  databases:
+    name: Databases (PostgreSQL, MySQL, Redis)
+    runs-on: ubuntu-latest
+    services:
+      pgsql:
+        image: postgres:18-alpine
+        env:
+          POSTGRES_USER: marg
+          POSTGRES_PASSWORD: secret
+          POSTGRES_DB: marg_test
+        ports:
+          - 55432:5432
+        options: >-
+          --health-cmd "pg_isready -U marg -d marg_test"
+          --health-interval 2s
+          --health-timeout 5s
+          --health-retries 30
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: secret
+          MYSQL_DATABASE: marg_test
+        ports:
+          - 53306:3306
+        options: >-
+          --health-cmd "mysqladmin ping -h 127.0.0.1 -uroot -psecret"
+          --health-interval 2s
+          --health-timeout 5s
+          --health-retries 60
+      redis:
+        image: redis:8.2-alpine
+        ports:
+          - 56379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 2s
+          --health-timeout 5s
+          --health-retries 30
+    env:
+      MARG_TEST_PGSQL_URL: postgres://marg:secret@127.0.0.1:55432/marg_test
+      MARG_TEST_MYSQL_URL: mysql://root:secret@127.0.0.1:53306/marg_test
+      MARG_TEST_REDIS_URL: redis://127.0.0.1:56379
+    steps:
+      - uses: actions/checkout@v5
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build
+      - run: pnpm test

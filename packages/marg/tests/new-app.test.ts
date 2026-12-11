@@ -8,6 +8,7 @@ import {
   createNewApp,
   frontendFiles,
   frontendPackages,
+  margDependencySpec,
   type NewAppAuth,
   type NewAppFrontend,
 } from '../src/cli/new-app.js'
@@ -65,6 +66,19 @@ test('marg new creates the app from the starter', () => {
   // Run from the Marg repo, the new app links to the local marg package.
   expect(packageJson.dependencies.marg).toMatch(/^(link|file):/)
   expect(packageJson.dependencies.marg).toContain(resolve(import.meta.dirname, '..'))
+})
+
+test("an app made by an installed marg depends on '^<version>'", () => {
+  const base = { packageManager: 'pnpm', version: '0.1.0' } as const
+  // Installed from npm: the app gets the same minor line (0.x: ^0.1.0 is >=0.1.0 <0.2.0).
+  expect(margDependencySpec({ ...base, fromRepo: false })).toBe('^0.1.0')
+  // From the Marg repo: a link to the local package.
+  expect(margDependencySpec({ ...base, fromRepo: true })).toMatch(/^link:/)
+  expect(margDependencySpec({ ...base, fromRepo: true, packageManager: 'npm' })).toMatch(/^file:/)
+  // MARG_PACKAGE_SPEC (release checks: a packed tarball) wins.
+  const tarball = 'file:/tmp/marg-0.1.0.tgz'
+  expect(margDependencySpec({ ...base, fromRepo: false, packageSpec: tarball })).toBe(tarball)
+  expect(margDependencySpec({ ...base, fromRepo: true, packageSpec: '' })).toMatch(/^link:/)
 })
 
 test('marg new refuses a folder that is not empty', () => {

@@ -222,14 +222,34 @@ function starterFolder() {
   return folder
 }
 
-/**
- * The version of `marg` the new app depends on: the running version, or, when marg runs from the
- * Marg repo, a link to the local package (so the app uses the code you are working on).
- */
+/** The version of `marg` the new app depends on (see `margDependencySpec`). */
 function margDependency(packageManager: PackageManager, log: (line: string) => void) {
-  if (!runsFromMargRepo()) return margVersion()
-  const protocol = packageManager === 'pnpm' ? 'link' : 'file'
-  log(`Marg runs from a repo checkout: the app will use the local marg at ${margPackageDirectory}`)
+  const spec = margDependencySpec({
+    packageManager,
+    fromRepo: runsFromMargRepo(),
+    version: margVersion(),
+    packageSpec: process.env.MARG_PACKAGE_SPEC,
+  })
+  if (!spec.startsWith('^')) log(`The app will use marg from ${spec}`)
+  return spec
+}
+
+/**
+ * The `marg` entry in a new app's package.json:
+ * - an installed marg (from npm): `^<version>`, like `^0.1.0`;
+ * - marg run from the Marg repo: a link to the local package (the code you are working on);
+ * - `MARG_PACKAGE_SPEC` set (internal, for release checks): exactly that, like
+ *   `file:/path/to/marg-0.1.0.tgz`.
+ */
+export function margDependencySpec(options: {
+  readonly packageManager: 'pnpm' | 'npm'
+  readonly fromRepo: boolean
+  readonly version: string
+  readonly packageSpec?: string | undefined
+}) {
+  if (options.packageSpec !== undefined && options.packageSpec !== '') return options.packageSpec
+  if (!options.fromRepo) return `^${options.version}`
+  const protocol = options.packageManager === 'pnpm' ? 'link' : 'file'
   return `${protocol}:${margPackageDirectory}`
 }
 
