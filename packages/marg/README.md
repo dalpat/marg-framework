@@ -1,6 +1,6 @@
 # marg
 
-The Laravel way of working, on [NestJS](https://nestjs.com): route files, models, migrations,
+A Laravel-inspired [NestJS](https://nestjs.com) framework: route files, models, migrations,
 request classes, policies, auth and a `marg` CLI, in TypeScript.
 
 > **0.1 beta.** The API can still change between `0.x` versions. See the

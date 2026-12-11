@@ -1,6 +1,6 @@
 # Marg guide
 
-Marg is the Laravel way of working, on NestJS. Version **0.1 (beta)**.
+Marg is a Laravel-inspired NestJS framework. Version **0.1 (beta)**.
 
 Short pages. Read them in order the first time.
 

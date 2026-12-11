@@ -1,7 +1,7 @@
 {
   "name": "marg",
   "version": "0.1.0",
-  "description": "The Laravel way of working, on NestJS: route files, models, migrations, requests, policies, auth, a CLI and one-deploy React, in TypeScript.",
+  "description": "A Laravel-inspired NestJS framework: route files, models, migrations, requests, policies, auth, a CLI and one-deploy React, in TypeScript.",
   "keywords": [
     "marg",
     "nestjs",

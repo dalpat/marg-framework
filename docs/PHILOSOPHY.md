@@ -4,7 +4,7 @@
 
 Marg is not only a set of tools. It is **a way of thinking and working**.
 
-_Marg_ means "the path" or "the way" in Hindi. Marg gives you one clear path to build web apps.
+_Marg_ (मार्ग) means "the way" in Sanskrit. Marg gives you one clear path to build web apps.
 The path is laid on strong ground: **TypeScript, Node.js and NestJS**. We make building feel easy and pleasant, and we never fight the ground we stand on.
 
 This document helps us decide **how** to build every feature. When a decision is hard, come back here.

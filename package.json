@@ -2,7 +2,7 @@
   "name": "marg-monorepo",
   "private": true,
   "type": "module",
-  "description": "Marg: the Laravel way of working, on NestJS.",
+  "description": "Marg: a Laravel-inspired NestJS framework.",
   "license": "MIT",
   "packageManager": "pnpm@12.28.0",
   "engines": {

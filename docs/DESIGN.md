@@ -2,7 +2,7 @@
 
 > Status: draft v0.2 · Date: 2026-12-05
 >
-> The name is **Marg** (Hindi for "the path, the way"). It ships as **one npm package, `marg`**. Parts are imported as `marg/http`, `marg/orm` and so on. The CLI command is `marg`.
+> The name is **Marg** (मार्ग, Sanskrit for "the way"). It ships as **one npm package, `marg`**. Parts are imported as `marg/http`, `marg/orm` and so on. The CLI command is `marg`.
 > The name must not use the word "Laravel" (trademark). "Inspired by Laravel" in the README is fine.
 >
 > Read [PHILOSOPHY.md](PHILOSOPHY.md) first. This document describes _what_ we build. The philosophy describes _how we think_.
@@ -11,7 +11,7 @@
 
 ## 1. Goal
 
-An **open source** (MIT) TypeScript framework that brings the **Laravel way of working** to **NestJS**.
+An **open source** (MIT), **Laravel-inspired NestJS framework** in TypeScript.
 
 - It is a **thick layer** on top of NestJS. Users work with our conventions. NestJS runs underneath as the engine.
 - Users can still **use NestJS directly** whenever they need it.
@@ -786,7 +786,7 @@ docs/                   framework docs (shipped inside the package too)
 - Config (2026-12-09): **one file per topic**, **`env` argument with typed readers** (no global `env()`), **`Config.app.name`** to read, **start-up validation** listing every problem, **no cache step** (section 8).
 - Constructor injection (2026-12-10): **no `@Injectable()` needed**. Marg reads constructor types from source and registers needed app classes automatically; clear errors for what can't be injected (section 7).
 - Step 2 choices (2026-12-09): **Express** under Nest; route files reach Nest by **applying Nest decorators at startup**; `marg serve` uses **TS 7 compiler watch + Node restart** (Node's type stripping can't handle decorators or Nest's injection data); the **starter ships inside the `marg` package**.
-- Name: **Marg** (Hindi for "the path, the way"). CLI `marg`.
+- Name: **Marg** (मार्ग, Sanskrit for "the way"). CLI `marg`. Tagline: "a Laravel-inspired NestJS framework".
 - Packaging: **one npm package, `marg`**, like Laravel ships one package in PHP, Rust and Go. Parts are imported as `marg/<part>` (section 17).
 - Query builder: **Kysely** (see [research/KYSELY.md](research/KYSELY.md)).
 - CLI (2026-12-10): generators `make:model` (`-mfsc`, `--all`), `make:controller --api`, `make:request`, `make:policy --model`, `make:test`, `make:command`; **typed own commands** in `src/console/`, found automatically; `route:list` with `--path/--method/--json`; `stub:publish`; `tinker` later (section 15).

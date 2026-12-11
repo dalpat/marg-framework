@@ -1,6 +1,6 @@
 # AGENTS.md
 
-This is a Marg app: the Laravel way of working, on NestJS. It is a real
+This is a Marg app (a Laravel-inspired NestJS framework). It is a real
 NestJS app underneath (HTTP engine: Express).
 
 ## Commands

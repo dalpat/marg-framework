@@ -1,6 +1,6 @@
 # Marg
 
-**Marg** (Hindi for "the path, the way") is the Laravel way of working, on [NestJS](https://nestjs.com).
+**Marg** (मार्ग, Sanskrit for "the way") is a Laravel-inspired [NestJS](https://nestjs.com) framework.
 Route files, models, migrations, request classes, policies, auth and a `marg` CLI, in TypeScript.
 
 > **Status: 0.1 beta.** It works end to end, but the API can still change between `0.x`
