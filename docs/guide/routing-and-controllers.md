@@ -77,11 +77,16 @@ store(request: StorePostRequest) {
 }
 ```
 
+Every parameter needs something that fills it: a request class or a Nest decorator (`@Param()`,
+`@Query()`, `@Body()`, your own). A parameter nothing fills (an interface, `id: string` without
+`@Param('id')`, a service) stops start-up and `marg build`, with a message that says what to use.
+One that may be missing (`page?: string`, `page = '1'`) is fine.
+
 More in [Requests and validation](requests-and-validation.md).
 
 ## Nest decorators
 
 `@Get()`, `@Post()` and friends still work, for teams that like them. `marg route:list`
-shows those routes too.
+shows those routes too. These controllers follow Nest's rules: Marg does not check their parameters.
 
 Next: [Requests and validation](requests-and-validation.md)

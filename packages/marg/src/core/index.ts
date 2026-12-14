@@ -1,4 +1,6 @@
 /** marg/core: App start, auto-discovery, config, .env and the facade base. */
+// First, before anything that imports Nest: a linked Marg uses the app's packages.
+import './app-packages.js'
 import 'reflect-metadata'
 
 export type { AppOptions, MargApp, NestModuleImport } from './app.js'

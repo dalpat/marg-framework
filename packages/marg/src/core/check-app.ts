@@ -1,0 +1,48 @@
+import { join } from 'node:path'
+import type { Type } from '@nestjs/common'
+import { appCodeToken } from './app-code.js'
+import { findAppFolder, loadEnvFile } from './app-folder.js'
+import { Clock, clockToken } from './clock.js'
+import { loadConfig, loadedConfigToken } from './config.js'
+import { type AppCode, findControllers, findPolicies, loadRoutes } from './discovery.js'
+import { startFacadeRoot, stopFacadeRoot } from './facade.js'
+import { prepareInjection } from './injection.js'
+import { loadInjectionList } from './injection-list.js'
+import { applyRoutesToControllers } from './nest-routes.js'
+import { loadBootstrapFile } from './start-app.js'
+
+/**
+ * Checks the parameters of the app's classes and controller methods the way start-up does, with
+ * the same `InjectionError`, but starts nothing: no database, no cache, no server. Returns the
+ * warnings. `marg build` uses it, so a mistake does not wait for the first production start.
+ */
+export async function checkAppParameters(code: AppCode): Promise<readonly string[]> {
+  loadEnvFile(findAppFolder(code.directory))
+  const config = await loadConfig(code)
+  const facades = startFacadeRoot()
+  facades.bind(loadedConfigToken, config)
+  facades.bind(appCodeToken, code)
+  facades.bind(clockToken, new Clock())
+  try {
+    const app = await loadBootstrapFile(join(code.directory, 'bootstrap', `app${code.extension}`))
+    const routes = await loadRoutes(code)
+    applyRoutesToControllers(routes)
+    const controllers = new Set([
+      ...routes.map((route) => route.controller),
+      ...(await findControllers(code)),
+    ])
+    const list = await loadInjectionList(code)
+    const { policies } = await findPolicies(code, list)
+    const { warnings } = await prepareInjection(
+      code,
+      app.options.imports ?? [],
+      [...controllers],
+      policies as readonly Type[],
+      list,
+      routes,
+    )
+    return warnings
+  } finally {
+    stopFacadeRoot(facades)
+  }
+}

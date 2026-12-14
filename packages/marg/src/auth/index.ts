@@ -1,4 +1,7 @@
 /** marg/auth: Login (sessions, remember me, API tokens), passwords, policies and policy checks. */
+// First, before anything that imports Nest: a linked Marg uses the app's packages.
+import '../core/app-packages.js'
+
 export type {
   AuthenticatableConstructor,
   HasApiTokens,

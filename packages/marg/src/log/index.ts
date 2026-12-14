@@ -1,4 +1,6 @@
 /** marg/log: The `Log` facade. Settings come from `.env`: LOG_LEVEL, LOG_FORMAT, LOG_CHANNEL. */
+// First, before anything that imports Nest: a linked Marg uses the app's packages.
+import '../core/app-packages.js'
 import { createFacade } from '../core/facade.js'
 import { LogManager } from './logger.js'
 import { type LogLevel, logLevels } from './settings.js'

@@ -1,6 +1,6 @@
 import { UnprocessableEntityException } from '@nestjs/common'
 import type { ModelClass } from '../orm/index.js'
-import type { Check, FieldRule, Rules, Validated } from './rules.js'
+import type { Check, FieldRule, Rules, ValidatedRules } from './rules.js'
 
 /**
  * The input did not pass the rules. It is Nest's `UnprocessableEntityException`, so Nest answers
@@ -39,13 +39,16 @@ function summarize(errors: Readonly<Record<string, readonly string[]>>) {
  * const data = await validate({ email: rule.string().required().email() }, body)
  * ```
  */
-export async function validate<R extends Rules>(rules: R, input: unknown): Promise<Validated<R>> {
+export async function validate<R extends Rules>(
+  rules: R,
+  input: unknown,
+): Promise<ValidatedRules<R>> {
   const run = new Validation()
   const output = run.object(rules as unknown as Record<string, FieldRule>, plainObject(input), '')
   // Database checks run last, and only for fields that passed every other check.
   for (const check of run.databaseChecks) await check()
   if (run.errors.size > 0) throw new ValidationException(Object.fromEntries(run.errors))
-  return output as Validated<R>
+  return output as ValidatedRules<R>
 }
 
 class Validation {

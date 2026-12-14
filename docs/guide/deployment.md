@@ -10,6 +10,8 @@ marg build
 
 - Checks `database/types.ts` against the migrations, then type-checks.
 - Backend → `dist/` (with the injection list, so production needs no parser).
+- Loads the built app (it starts no server) and checks that every constructor and controller
+  parameter can be filled.
 - Frontend → `public/build/`.
 
 ## What the server needs

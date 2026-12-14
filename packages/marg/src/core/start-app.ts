@@ -4,6 +4,7 @@ import type { AddressInfo } from 'node:net'
 import { dirname, extname, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import {
+  HttpException,
   type INestApplication,
   type INestApplicationContext,
   Module,
@@ -35,6 +36,7 @@ import { tableForClass } from '../orm/naming.js'
 import { isMargApp, type MargApp } from './app.js'
 import { appCodeToken } from './app-code.js'
 import { findAppFolder, loadEnvFile } from './app-folder.js'
+import { checkOneNest } from './app-packages.js'
 import { Clock, clockToken } from './clock.js'
 import { ConfigError, type LoadedConfig, loadConfig, loadedConfigToken } from './config.js'
 import {
@@ -170,6 +172,7 @@ async function bootApp(bootstrapFile: string, mode: BootMode, testing: TestingSt
   const file = resolve(bootstrapFile)
   const code: AppCode = { directory: dirname(dirname(file)), extension: extname(file) }
   const appFolder = findAppFolder(code.directory)
+  await checkOneNest(appFolder, { HttpException })
   if (testing?.skipEnvFile !== true) loadEnvFile(appFolder)
   const http = mode.kind === 'http' ? mode.options : undefined
 
@@ -211,8 +214,8 @@ async function bootApp(bootstrapFile: string, mode: BootMode, testing: TestingSt
 
     const app = await loadBootstrapFile(file)
     const controllers: ControllerClass[] = []
+    const routes = http === undefined ? [] : await loadRoutes(code)
     if (http !== undefined) {
-      const routes = await loadRoutes(code)
       applyRoutesToControllers(routes)
       controllers.push(
         ...unique([...routes.map((route) => route.controller), ...(await findControllers(code))]),
@@ -248,7 +251,9 @@ async function bootApp(bootstrapFile: string, mode: BootMode, testing: TestingSt
       controllers,
       [...(policies as readonly Type[]), ...commandServices],
       list,
+      routes,
     )
+    for (const warning of injection.warnings) logger.write('warning', warning, undefined, 'Marg')
     // `store(request: StorePostRequest)`: the request class comes from the parameter's type.
     await applyFormRequests(controllers, injection)
     const authorizer = new Authorizer(

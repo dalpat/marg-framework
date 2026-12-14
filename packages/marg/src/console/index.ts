@@ -1,4 +1,6 @@
 /** marg/console: your own `marg` commands (`src/console/`), with typed arguments and options. */
+// First, before anything that imports Nest: a linked Marg uses the app's packages.
+import '../core/app-packages.js'
 import 'reflect-metadata'
 
 export type {

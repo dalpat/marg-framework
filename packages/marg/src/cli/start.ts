@@ -1,5 +1,6 @@
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
+import { TwoNestCopiesError } from '../core/app-packages.js'
 import { ConfigError } from '../core/config.js'
 import { type StartOptions, startApp } from '../core/index.js'
 import { InjectionError } from '../core/injection.js'
@@ -24,7 +25,8 @@ export async function runApp(bootstrapFile: string, options: StartOptions = {}, 
     const usersToFix =
       error instanceof ConfigError ||
       error instanceof InjectionError ||
-      error instanceof DatabaseError
+      error instanceof DatabaseError ||
+      error instanceof TwoNestCopiesError
     console.error(usersToFix ? `\n${error.message}` : error)
     process.exitCode = 1
     return undefined

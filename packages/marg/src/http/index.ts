@@ -1,4 +1,6 @@
 /** marg/http: Routing, controllers, middleware, requests and API resources. */
+// First, before anything that imports Nest: a linked Marg uses the app's packages.
+import '../core/app-packages.js'
 import 'reflect-metadata'
 
 export { Controller } from './controller.js'

@@ -76,7 +76,7 @@ function methodNames(target: Type) {
 }
 
 /** True when the parameter has a Nest parameter decorator (or Marg's, from an earlier start). */
-function hasParameterDecorator(controller: Type, method: string, index: number) {
+export function hasParameterDecorator(controller: Type, method: string, index: number) {
   const args: Record<string, unknown> =
     Reflect.getMetadata(ROUTE_ARGS_METADATA, controller, method) ?? {}
   return Object.keys(args).some((key) => key.endsWith(`:${index}`))

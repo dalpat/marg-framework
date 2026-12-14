@@ -1,4 +1,7 @@
 /** marg/db: Database connections, migrations and the schema builder (on Kysely). */
+// First, before anything that imports Nest: a linked Marg uses the app's packages.
+import '../core/app-packages.js'
+
 export type { ColumnType, Generated } from 'kysely'
 export type { ColumnKind, DefaultValue, ForeignKeyAction } from './blueprint.js'
 export {

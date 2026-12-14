@@ -10,6 +10,8 @@
  * })
  * ```
  */
+// First, before anything that imports Nest: a linked Marg uses the app's packages.
+import '../core/app-packages.js'
 import { test as vitestTest } from 'vitest'
 // `User.factory()` works in tests even when the test file imports only a model.
 import '../orm/factory.js'

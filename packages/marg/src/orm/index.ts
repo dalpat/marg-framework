@@ -1,4 +1,7 @@
 /** marg/orm: Models, relations, the query API, factories and seeders (on Kysely). */
+// First, before anything that imports Nest: a linked Marg uses the app's packages.
+import '../core/app-packages.js'
+
 export { ModelError, ModelNotFoundException, RelationNotLoadedError } from './errors.js'
 export type {
   AnyFactory,

@@ -9,10 +9,10 @@ import { findTypeScriptCompiler, outputFolder } from './serve.js'
 /**
  * `marg build`: checks that `database/types.ts` matches the migrations (like a lock file check),
  * compiles the app to `dist/` with its TypeScript compiler, then saves the constructor types of
- * its classes (and the method parameter types Marg uses: request classes, optional policy users;
- * and the policy each model names in its extends line) in `dist/bootstrap/cache/injection.json`. Production starts from that list and
- * never reads (or parses) the source. With a frontend (a `vite.config.ts`), Vite then builds it
- * into `public/build/`.
+ * its classes (and the types of their method parameters, and the policy each model names in its
+ * extends line) in `dist/bootstrap/cache/injection.json`. Production starts from that list and
+ * never reads (or parses) the source. It then checks that every parameter can be filled, like
+ * start-up does. With a frontend (a `vite.config.ts`), Vite then builds it into `public/build/`.
  */
 export async function build(appFolder: string, log: (line: string) => void = console.log) {
   if (!existsSync(join(appFolder, 'bootstrap', 'app.ts'))) {
@@ -52,6 +52,20 @@ export async function build(appFolder: string, log: (line: string) => void = con
   log(
     `Built the app in ${outputFolder}/. Parameter types (injection, request classes): ${relative(appFolder, listFile)}`,
   )
+
+  // Parameters nothing fills would stop the app when it starts in production: say it now.
+  const checked = spawnSync(
+    process.execPath,
+    [
+      '--enable-source-maps',
+      join(import.meta.dirname, 'check-app.js'),
+      join(appFolder, outputFolder),
+    ],
+    { cwd: appFolder, stdio: 'inherit' },
+  )
+  if (checked.status === 3) {
+    throw new Error('The built app would not start. Fix this and run `marg build` again.')
+  }
 
   // The frontend (when the app has one): Vite writes it to public/build/.
   if (findViteConfig(appFolder) !== undefined) {

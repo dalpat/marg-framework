@@ -94,6 +94,8 @@ test('marg build also saves method parameter types and policy links: request cla
       {
         name: 'request',
         type: { file: 'src/http/requests/UpdatePostRequest.ts', exportName: 'UpdatePostRequest' },
+        // No decorator: if it was no request class, nothing would fill it (a start-up error).
+        needs: { kind: 'class', text: 'UpdatePostRequest' },
       },
     ],
   })
@@ -119,7 +121,12 @@ test('marg build also saves method parameter types and policy links: request cla
     exportName: 'PostPolicy',
     method: 'viewAny',
     parameters: [
-      { name: '_user', optional: true, type: { file: 'src/models/User.ts', exportName: 'User' } },
+      {
+        name: '_user',
+        optional: true,
+        type: { file: 'src/models/User.ts', exportName: 'User' },
+        needs: { kind: 'class', text: 'User' },
+      },
     ],
   })
 

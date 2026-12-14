@@ -473,6 +473,10 @@ store(request: StorePostRequest) {
   `{ "message": "The title field is required. (and 1 more error)", "errors": { "title": [...] } }`
   (nested fields use dots: `users.0.email`). Always JSON.
 - `request.validated()` is typed from `rules()` and has **only** the fields the rules name.
+  To pass it on, type it with `Validated` from `marg/validation`:
+  `create(author: User, input: Validated<StorePostRequest>)`. Do not write an interface for it.
+- An interface can't be a controller parameter (types are gone at run time, so Marg can't fill it).
+  A parameter without a request class or a Nest decorator stops start-up and `marg build`.
 - A field may be missing unless `.required()`. `null` needs `.nullable()`. For PATCH, use
   `.required().sometimes()`: a missing field is skipped, a sent one must not be empty.
 - Rules: `rule.string()`, `integer()`, `number()`, `boolean()`, `date()` (gives a `Date`),

@@ -2,7 +2,7 @@ import { check } from '../auth/checks.js'
 import { currentUser } from '../auth/current-user.js'
 import { type AuthorizationResponse, toResponse } from '../auth/responses.js'
 import type { AbilityFor, CurrentUser, PolicyTarget } from '../auth/types.js'
-import type { Rules, Validated } from '../validation/rules.js'
+import type { Rules, ValidatedRules } from '../validation/rules.js'
 import { validate } from '../validation/validate.js'
 
 /** What `authorize()` gives: `true` allows; `false`, `undefined`, `null` or a denial deny. */
@@ -78,14 +78,14 @@ export abstract class FormRequest {
   abstract rules(): Rules
 
   /** The validated data: only the fields `rules()` names, with the types the rules give. */
-  validated(): Validated<ReturnType<this['rules']>> {
+  validated(): ValidatedRules<ReturnType<this['rules']>> {
     const validated = this.state().validated
     if (validated === undefined) {
       throw new Error(
         `${this.constructor.name}.validated() was called before the request was validated.`,
       )
     }
-    return validated as Validated<ReturnType<this['rules']>>
+    return validated as ValidatedRules<ReturnType<this['rules']>>
   }
 
   /** The user making the request, or `null` for a guest. */

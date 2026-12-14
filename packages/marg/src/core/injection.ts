@@ -4,13 +4,16 @@ import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import type { Type } from '@nestjs/common'
 import { PARAMTYPES_METADATA } from '@nestjs/common/constants.js'
+import type { RouteDefinition } from '../http/route.js'
 import type { NestModuleImport } from './app.js'
+import { checkControllerParameters } from './controller-parameters.js'
 import type { AppCode } from './discovery.js'
 import {
   type ClassRecord,
   type InjectionList,
   loadInjectionList,
   type MethodRecord,
+  type NeededType,
   type ParameterRecord,
 } from './injection-list.js'
 import { readNestModules } from './nest-modules.js'
@@ -18,21 +21,31 @@ import { readNestModules } from './nest-modules.js'
 /** Any class. */
 type AnyClass = Type
 
-/** The app cannot start: some constructor parameters cannot be injected. Lists every problem. */
+/**
+ * The app cannot start: some constructor parameters cannot be injected, or nothing fills some
+ * parameters of controller methods. Lists every problem.
+ */
 export class InjectionError extends Error {
   override readonly name = 'InjectionError'
+  readonly problems: readonly string[]
 
-  constructor(readonly problems: readonly string[]) {
-    const count =
-      problems.length === 1
-        ? 'a constructor parameter'
-        : `${problems.length} constructor parameters`
+  constructor(constructorProblems: readonly string[], methodProblems: readonly string[] = []) {
+    const problems = [...constructorProblems, ...methodProblems]
+    const count = (one: string) =>
+      problems.length === 1 ? `a ${one}` : `${problems.length} ${one}s`
+    const what =
+      methodProblems.length === 0
+        ? `inject ${count('constructor parameter')}`
+        : constructorProblems.length === 0
+          ? `fill ${count('controller method parameter')}`
+          : `fill ${count('parameter')}`
     super(
       [
-        `The app cannot start: Marg cannot inject ${count}.`,
+        `The app cannot start: Marg cannot ${what}.`,
         ...problems.map((problem) => `  - ${problem}`),
       ].join('\n'),
     )
+    this.problems = problems
   }
 }
 
@@ -46,12 +59,18 @@ export interface MethodParameter {
   readonly optional: boolean
   /** The app class it is typed with (`request: StorePostRequest`), if any. */
   readonly type: AnyClass | undefined
+  /** Its type, when only a request class could fill it (see `NeededType`). */
+  readonly needs: NeededType | undefined
+  /** `src/http/controllers/PostController.ts: PostController.store`, for messages. */
+  readonly where: string
 }
 
 /** What `prepareInjection` found. */
 export interface PreparedInjection {
   /** The classes to register as providers in the generated app module. */
   readonly providers: readonly AnyClass[]
+  /** What the app should know, but may start with. */
+  readonly warnings: readonly string[]
   /** A method's parameters (from the class, or the parent class that has the method). */
   methodParameters(
     target: AnyClass,
@@ -68,7 +87,8 @@ export interface PreparedInjection {
  *    These (and the policies) are returned, to be registered as providers in the generated app
  *    module, unless a Nest module from `createApp({ imports })` already exports them.
  *
- * Stops with an `InjectionError` that lists every parameter that cannot be injected.
+ * Stops with an `InjectionError` that lists every parameter that cannot be injected, and every
+ * parameter of a controller method in `routes` that nothing fills.
  */
 export async function prepareInjection(
   code: AppCode,
@@ -76,6 +96,7 @@ export async function prepareInjection(
   controllers: readonly AnyClass[],
   policies: readonly AnyClass[] = [],
   list?: InjectionList,
+  routes: readonly RouteDefinition[] = [],
 ): Promise<PreparedInjection> {
   const classes = new AppClasses(code, list ?? (await loadInjectionList(code)))
   const modules = await readNestModules(imports)
@@ -115,11 +136,16 @@ export async function prepareInjection(
     if (await classes.isAppClass(created)) await visit(created, false)
   }
 
-  if (problems.length > 0) throw new InjectionError([...new Set(problems)])
-  return {
-    providers: [...providers],
-    methodParameters: (target, method) => classes.methodParameters(target, method),
+  const methodParameters = (target: AnyClass, method: string) =>
+    classes.methodParameters(target, method)
+  const controllerMethods = await checkControllerParameters(routes, {
+    methodParameters,
+    loadPackageClass: (specifier, exportName) => loadPackageClass(code, specifier, exportName),
+  })
+  if (problems.length > 0 || controllerMethods.problems.length > 0) {
+    throw new InjectionError([...new Set(problems)], controllerMethods.problems)
   }
+  return { providers: [...providers], warnings: controllerMethods.warnings, methodParameters }
 }
 
 interface Need {
@@ -179,6 +205,8 @@ class AppClasses {
             name: parameter.name,
             optional: parameter.optional === true,
             type: typeof type === 'function' ? (type as AnyClass) : undefined,
+            needs: parameter.needs,
+            where: `${record.file}: ${record.className}.${method}`,
           })
         }
         return parameters

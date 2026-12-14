@@ -62,6 +62,28 @@ function validatedIsTypedFromRules(
   return Post.create({ ...store.validated(), userId: 1 })
 }
 
+/** A service takes the checked data of a request class by name: no interface written twice. */
+function validatedByName(
+  input: Validated<StorePostRequest>,
+  update: Validated<UpdatePostRequest>,
+  request: StorePostRequest,
+) {
+  expectTypeOf(input).toEqualTypeOf<{
+    title: string
+    body?: string | null
+    published?: boolean
+  }>()
+  expectTypeOf(input).toEqualTypeOf(request.validated())
+  expectTypeOf(update.title).toEqualTypeOf<string | undefined>()
+  // The controller passes it on as it is: `posts.create(user, request.validated())`.
+  validatedByName(request.validated(), {}, request)
+  // @ts-expect-error title is required
+  validatedByName({ body: 'x' }, {}, request)
+  // @ts-expect-error only request classes and rules have checked data
+  expectTypeOf<Validated<User>>()
+  return Post.create({ ...input, userId: 1 })
+}
+
 async function standaloneValidate(input: unknown) {
   const rules = { email: rule.string().required().email(), age: rule.integer().nullable() }
   expectTypeOf(await validate(rules, input)).toEqualTypeOf<Validated<typeof rules>>()
@@ -146,6 +168,7 @@ function currentUserIsTheAppUser() {
 test('the type checks above compile (pnpm test runs tsc first)', () => {
   expect(validatedIsTypedFromRules).toBeTypeOf('function')
   expect(standaloneValidate).toBeTypeOf('function')
+  expect(validatedByName).toBeTypeOf('function')
   expect(databaseRulesAreTyped).toBeTypeOf('function')
   expect(NoAuthorize).toBeTypeOf('function')
   expect(policyChecksAreTyped).toBeTypeOf('function')

@@ -1,5 +1,8 @@
 /** marg/cache: The `Cache` facade (stores: database, memory, redis), atomic locks and the rate limiter. */
 
+// First, before anything that imports Nest: a linked Marg uses the app's packages.
+import '../core/app-packages.js'
+
 export type { DatabaseStoreOptions } from './database-store.js'
 export { DatabaseStore } from './database-store.js'
 export type { Lifetime, TimeUnit } from './lifetime.js'

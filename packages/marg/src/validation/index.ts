@@ -1,4 +1,7 @@
 /** marg/validation: The typed rule builder. */
+// First, before anything that imports Nest: a linked Marg uses the app's packages.
+import '../core/app-packages.js'
+
 export type {
   AnyRule,
   ArrayRule,

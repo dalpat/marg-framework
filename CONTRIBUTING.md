@@ -45,6 +45,9 @@ cd ..
 node marg-framework/packages/marg/dist/cli/bin.js new try-it
 ```
 
+After `pnpm build`, the app uses your new code. A linked app has its own copy of Nest; Marg loads
+that one (`src/core/app-packages.ts`), as if it was installed in the app.
+
 To check the "installed from npm" path, pack the package and point a new app at the tarball:
 
 ```bash

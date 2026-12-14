@@ -15,8 +15,8 @@ export interface InjectionList {
   /** Every exported class (in the app's source) whose constructor has parameters. */
   readonly classes: readonly ClassRecord[]
   /**
-   * Methods of exported classes with a parameter Marg uses: one typed with an app class (a
-   * controller method's request class), or one that may be missing (a policy's `user: User | null`).
+   * Methods of exported classes that have parameters. Marg uses them for a controller method's
+   * request class, for the parameters nothing fills, and for a policy's `user: User | null`.
    */
   readonly methods: readonly MethodRecord[]
   /**
@@ -27,7 +27,7 @@ export interface InjectionList {
   readonly policies: readonly PolicyLinkRecord[]
 }
 
-export const injectionListVersion = 3
+export const injectionListVersion = 4
 
 export interface ClassRecord {
   /** The source file, relative to the source folder: `src/services/PostService.ts`. */
@@ -55,13 +55,39 @@ export interface MethodRecord {
   readonly parameters: readonly MethodParameterRecord[]
 }
 
-/** One method parameter: its name, whether it may be missing, and the app class it is typed with. */
+/** One method parameter: its name, whether it may be missing, and what its type is. */
 export interface MethodParameterRecord {
   readonly name: string
   /** `user?: User`, `user: User | null`, `user: User | undefined` or `user = null`. */
   readonly optional?: true
   /** The app class of its type (for `request: StorePostRequest`): its file and export name. */
   readonly type?: { readonly file: string; readonly exportName: string }
+  /**
+   * Its type, when only a request class could fill it: it has no decorator, and the code does not
+   * expect `undefined`. If a route uses the method, Marg checks this one.
+   */
+  readonly needs?: NeededType
+}
+
+/** The type of a method parameter that must be filled, for the message when nothing does. */
+export interface NeededType {
+  readonly kind:
+    | 'interface'
+    | 'type alias'
+    /** An inline object type: `{ title: string }`. */
+    | 'object type'
+    /** One value: `string`, `number`, `'a' | 'b'`, an enum. */
+    | 'value'
+    | 'no type'
+    | 'class'
+    | 'class that is not exported'
+    /** Anything else: a type from a package, `Request`, `string[]`, … */
+    | 'other'
+  /** The type as it is written, like `PostInput` (empty when there is none). */
+  readonly text: string
+  /** Where a type from a package comes from (kind `other`): it may be a class. */
+  readonly package?: string
+  readonly exportName?: string
 }
 
 /** A class whose `extends` line names a policy: `class Post extends Model<'posts', PostPolicy>`. */

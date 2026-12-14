@@ -2,6 +2,7 @@
  * The typed rule builder: `rule.string().required().max(255)`. Each rule knows the type of the
  * value it lets through, so `request.validated()` is typed from `rules()`.
  */
+import type { FormRequest } from '../http/form-request.js'
 import type { AnyModel, ColumnOf, ModelClass } from '../orm/index.js'
 
 /** Marks a rule with the types it gives (for the types; nothing is stored under it). */
@@ -40,16 +41,34 @@ type MayBeMissing<R> = R extends {
 
 type Simplify<T> = { [K in keyof T]: T[K] } & {}
 
-/**
- * The validated data of some rules: only the fields the rules name, with the types the rules
- * give. `{ title: rule.string().required(), body: rule.string() }` gives
- * `{ title: string; body?: string }`.
- */
-export type Validated<R extends Rules> = Simplify<
+/** The data some rules let through (see `Validated`). @internal */
+export type ValidatedRules<R extends Rules> = Simplify<
   { [K in keyof R as MayBeMissing<R[K]> extends true ? never : K]: ValueOf<R[K]> } & {
     [K in keyof R as MayBeMissing<R[K]> extends true ? K : never]?: ValueOf<R[K]>
   }
 >
+
+/**
+ * The checked data of a request class, what `request.validated()` gives. For the code the
+ * controller passes it to:
+ *
+ * ```ts
+ * // src/services/PostService.ts
+ * create(author: User, input: Validated<StorePostRequest>) {
+ *   return Post.create({ ...input, userId: author.id })
+ * }
+ * ```
+ *
+ * It has only the fields the rules name, with the types the rules give:
+ * `{ title: rule.string().required(), body: rule.string() }` gives
+ * `{ title: string; body?: string }`. It also takes rules: `Validated<typeof rules>`, for
+ * `validate(rules, input)`.
+ */
+export type Validated<T extends FormRequest | Rules> = T extends FormRequest
+  ? ReturnType<T['validated']>
+  : T extends Rules
+    ? ValidatedRules<T>
+    : never
 
 /** The kinds of rules, each with its own methods. */
 export type RuleKind = 'string' | 'number' | 'boolean' | 'date' | 'array' | 'object' | 'enum'
@@ -380,10 +399,10 @@ export const rule = {
   },
 
   /** An object with these fields (others are dropped): `rule.object({ city: rule.string() })`. */
-  object<R extends Rules>(fields: R): ObjectRule<Validated<R>> {
+  object<R extends Rules>(fields: R): ObjectRule<ValidatedRules<R>> {
     return newRule('object', {
       shape: fields as unknown as Record<string, FieldRule>,
-    }) as unknown as ObjectRule<Validated<R>>
+    }) as unknown as ObjectRule<ValidatedRules<R>>
   },
 
   /**

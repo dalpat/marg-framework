@@ -22,6 +22,7 @@ import {
   injectionListVersion,
   type MethodParameterRecord,
   type MethodRecord,
+  type NeededType,
   type ParameterRecord,
   type PolicyLinkRecord,
 } from './injection-list.js'
@@ -175,9 +176,7 @@ class SourceReader {
         }
         for (const { method, params } of classMethods(declaration)) {
           const parameters = params.map((parameter) => this.readMethodParameter(parsed, parameter))
-          if (parameters.some((parameter) => parameter.optional || parameter.type)) {
-            methods.push({ file: this.relative(file), className, exportName, method, parameters })
-          }
+          methods.push({ file: this.relative(file), className, exportName, method, parameters })
         }
         const parameters = constructorParameters(declaration)
         if (parameters === undefined || parameters.length === 0) continue
@@ -233,36 +232,57 @@ class SourceReader {
     }
   }
 
-  /** A method parameter: whether it may be missing, and its app class (if its type is one). */
+  /** A method parameter: whether it may be missing, its app class, and what must fill it. */
   private readMethodParameter(file: ParsedFile, parameter: ParamPattern): MethodParameterRecord {
     let binding = parameter as Binding
     let optional = false
+    // `= value`, `?`, `| undefined` and `...rest`: the code knows what to do without a value.
+    let expectsUndefined = false
     if (binding.type === 'AssignmentPattern' && binding.left !== undefined) {
       binding = binding.left
       optional = true
+      expectsUndefined = true
     }
-    const name = binding.type === 'Identifier' ? (binding.name ?? '…') : '…'
-    if (binding.optional === true) optional = true
+    const name =
+      binding.type === 'Identifier' ? (binding.name ?? '…') : patternText(file.code, binding)
+    if (binding.optional === true) {
+      optional = true
+      expectsUndefined = true
+    }
+    if (binding.type === 'RestElement') expectsUndefined = true
     let type = binding.typeAnnotation?.typeAnnotation
     while (type?.type === 'TSParenthesizedType') type = type.typeAnnotation
+    if (type?.type === 'TSVoidKeyword' || type?.type === 'TSUndefinedKeyword') {
+      expectsUndefined = true
+    }
     if (type?.type === 'TSUnionType') {
       const members = type.types.filter(
         (member) => member.type !== 'TSNullKeyword' && member.type !== 'TSUndefinedKeyword',
       )
       if (members.length < type.types.length) optional = true
-      type = members.length === 1 ? members[0] : undefined
+      if (type.types.some((member) => member.type === 'TSUndefinedKeyword')) expectsUndefined = true
+      if (members.length === 1) type = members[0]
     }
-    let classType: MethodParameterRecord['type']
-    if (type?.type === 'TSTypeReference') {
-      const target = this.resolveTypeName(file, type.typeName)
-      if (target.kind === 'class') {
-        classType = { file: this.relative(target.file), exportName: target.exportName }
-      }
-    }
+    const target =
+      type?.type === 'TSTypeReference' ? this.resolveTypeName(file, type.typeName) : undefined
+    const decorated = (parameter as { decorators?: readonly unknown[] }).decorators?.length
     return {
       name,
       ...(optional ? { optional: true as const } : {}),
-      ...(classType ? { type: classType } : {}),
+      ...(target?.kind === 'class'
+        ? { type: { file: this.relative(target.file), exportName: target.exportName } }
+        : {}),
+      ...(decorated || expectsUndefined
+        ? {}
+        : {
+            needs: {
+              kind: neededKind(type, target),
+              text: type === undefined ? '' : sourceText(file.code, type),
+              ...(target?.kind === 'package'
+                ? { package: target.package, exportName: target.exportName }
+                : {}),
+            },
+          }),
     }
   }
 
@@ -448,10 +468,12 @@ class SourceReader {
 /** A parameter's binding: `name: Type`, `name: Type = value`, `...name`, or a pattern. */
 interface Binding {
   readonly type: string
+  readonly start: number
+  readonly end: number
   readonly name?: string
   readonly optional?: boolean
   readonly left?: Binding
-  readonly typeAnnotation?: { readonly typeAnnotation: TSType } | null
+  readonly typeAnnotation?: { readonly start: number; readonly typeAnnotation: TSType } | null
 }
 
 /** The `.ts` files in a folder and its subfolders (not `.d.ts`), sorted. */
@@ -572,11 +594,60 @@ function classMethods(declaration: Class) {
   const methods: { method: string; params: ParamPattern[] }[] = []
   for (const member of declaration.body.body) {
     if (member.type !== 'MethodDefinition' || member.kind !== 'method' || member.static) continue
-    if (member.computed || member.key.type !== 'Identifier') continue
-    if (member.value.params.length === 0) continue
-    methods.push({ method: member.key.name, params: member.value.params })
+    if (member.value.body === null) continue // an overload: the method with a body comes later
+    const { key } = member
+    const method =
+      key.type === 'Identifier' && !member.computed
+        ? key.name
+        : key.type === 'Literal' && typeof key.value === 'string'
+          ? key.value // `'store'() { … }`
+          : undefined
+    // `this: PostController` is only a type: it is no parameter when the code runs.
+    const params = member.value.params.filter(
+      (param) => !(param.type === 'Identifier' && param.name === 'this'),
+    )
+    if (method !== undefined && params.length > 0) methods.push({ method, params })
   }
   return methods
+}
+
+const valueTypes = new Set([
+  'TSStringKeyword',
+  'TSNumberKeyword',
+  'TSBooleanKeyword',
+  'TSBigIntKeyword',
+  'TSLiteralType',
+  'TSTemplateLiteralType',
+])
+
+/** What a parameter's type is, for the message when nothing fills the parameter. */
+function neededKind(type: TSType | undefined, target: Target | undefined): NeededType['kind'] {
+  if (type === undefined) return 'no type'
+  if (type.type === 'TSTypeLiteral') return 'object type'
+  if (valueTypes.has(type.type)) return 'value'
+  if (type.type === 'TSUnionType') {
+    return type.types.every((member) => valueTypes.has(member.type)) ? 'value' : 'other'
+  }
+  if (target?.kind === 'class') return 'class'
+  if (target?.kind === 'not-exported') return 'class that is not exported'
+  if (target?.kind === 'not-a-class') {
+    if (target.what === 'an interface') return 'interface'
+    if (target.what === 'a type alias') return 'type alias'
+    if (target.what === 'an enum') return 'value'
+  }
+  return 'other'
+}
+
+/** A piece of the source on one line, shortened when it is long. */
+function sourceText(code: string, node: { readonly start: number; readonly end: number }) {
+  const text = code.slice(node.start, node.end).replace(/\s+/g, ' ')
+  return text.length > 60 ? `${text.slice(0, 59)}…` : text
+}
+
+/** `{ title, body }` of `{ title, body }: PostInput`. */
+function patternText(code: string, binding: Binding) {
+  const end = binding.typeAnnotation?.start ?? binding.end
+  return sourceText(code, { start: binding.start, end })
 }
 
 /** The export name of the class `local`, if this file exports it. */

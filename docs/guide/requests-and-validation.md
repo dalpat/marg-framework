@@ -35,6 +35,33 @@ store(request: StorePostRequest) {
 }
 ```
 
+The type must be a request class. An interface can't be used as a controller parameter: it is gone
+when the app runs, so Marg can't see what to check. `store(input: PostInput)` stops start-up with a
+message that says so. For the data without a request class, use Nest's `@Body()` (not checked).
+
+## Pass the data to a service
+
+`Validated<StorePostRequest>` is the type of the checked data, so you never write it twice:
+
+```ts
+// src/services/PostService.ts
+import type { Validated } from 'marg/validation'
+import type { StorePostRequest } from '../http/requests/StorePostRequest.js'
+import { Post } from '../models/Post.js'
+import type { User } from '../models/User.js'
+
+export class PostService {
+  create(author: User, input: Validated<StorePostRequest>) {
+    return Post.create({ ...input, userId: author.id })
+  }
+}
+
+// src/http/controllers/PostController.ts
+store(request: StorePostRequest) {
+  return this.posts.create(Auth.userOrFail(), request.validated())
+}
+```
+
 ## What happens
 
 1. `authorize()` runs first. Not allowed: **403** "This action is unauthorized."
