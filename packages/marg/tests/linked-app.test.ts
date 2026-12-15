@@ -7,6 +7,7 @@ import { type ChildProcess, spawn } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:net'
 import { join } from 'node:path'
+import { stripVTControlCharacters } from 'node:util'
 import { afterAll, beforeAll, expect, test } from 'vitest'
 import {
   createLinkedApp,
@@ -153,7 +154,8 @@ test('marg build + marg start: the same', { timeout: 120_000 }, async () => {
 
 test('marg test, and Vitest without marg: the same', { timeout: 120_000 }, () => {
   const marg = runMarg(app, ['test', 'tests/feature/copies'])
-  expect(marg.stdout + marg.stderr).toMatch(/Tests\s+1 passed \(1\)/)
+  // CI turns colors on: compare the text without them.
+  expect(stripVTControlCharacters(marg.stdout + marg.stderr)).toMatch(/Tests\s+1 passed \(1\)/)
   // An editor's Vitest plugin runs the app's own Vitest.
   for (const pool of ['forks', 'threads']) {
     const vitest = runNode(app, join(app, 'node_modules/vitest/vitest.mjs'), [
@@ -161,7 +163,7 @@ test('marg test, and Vitest without marg: the same', { timeout: 120_000 }, () =>
       `--pool=${pool}`,
       'tests/feature/copies',
     ])
-    expect(vitest.output).toMatch(/Tests\s+1 passed \(1\)/)
+    expect(stripVTControlCharacters(vitest.output)).toMatch(/Tests\s+1 passed \(1\)/)
   }
 })
 
