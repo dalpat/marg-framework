@@ -138,19 +138,19 @@ export class ModelQuery<M extends AnyModel, B extends AnyModel = M> {
 
   /** The column is one of the values: `whereIn('id', [1, 2, 3])`. */
   whereIn<K extends ColumnOf<B>>(column: K, values: readonly ColumnValue<B, K>[]): this {
-    this.wheres.push({ boolean: 'and', kind: 'in', column, values, not: false })
+    this.wheres.push(inList('and', column, values, false, 'whereIn'))
     return this
   }
 
   /** The column is none of the values. */
   whereNotIn<K extends ColumnOf<B>>(column: K, values: readonly ColumnValue<B, K>[]): this {
-    this.wheres.push({ boolean: 'and', kind: 'in', column, values, not: true })
+    this.wheres.push(inList('and', column, values, true, 'whereNotIn'))
     return this
   }
 
   /** Like `whereIn`, joined with OR. */
   orWhereIn<K extends ColumnOf<B>>(column: K, values: readonly ColumnValue<B, K>[]): this {
-    this.wheres.push({ boolean: 'or', kind: 'in', column, values, not: false })
+    this.wheres.push(inList('or', column, values, false, 'orWhereIn'))
     return this
   }
 
@@ -265,8 +265,9 @@ export class ModelQuery<M extends AnyModel, B extends AnyModel = M> {
     return model
   }
 
-  /** The model with this id, or `null`. */
+  /** The model with this id, or `null` (also for no id: `find(undefined)` runs no query). */
   async find(id: KeyOf<B>): Promise<M | null> {
+    if (id === undefined || id === null) return null
     this.wheres.push(keyIs(id))
     return this.first()
   }
@@ -421,9 +422,19 @@ export class ModelQuery<M extends AnyModel, B extends AnyModel = M> {
       return
     }
     if (typeof first === 'object' && first !== null) {
-      const wheres: WhereClause[] = Object.entries(first)
-        .filter(([, value]) => value !== undefined)
-        .map(([column, value]) => compare('and', column, '=', value))
+      // An undefined value (or no condition at all) must never widen the query: with
+      // `where({ id: maybeId }).delete()`, dropping the key would delete every row.
+      const entries = Object.entries(first)
+      if (entries.length === 0) {
+        throw new ModelError(
+          'where({}) has no conditions, so it would match every row. Give at least one column, ' +
+            'or leave where() out when you mean every row.',
+        )
+      }
+      for (const [column, value] of entries) {
+        if (value === undefined) throw undefinedValue(`where({ ${column}: undefined })`, column)
+      }
+      const wheres = entries.map(([column, value]) => compare('and', column, '=', value))
       this.wheres.push({ boolean, kind: 'group', wheres })
       return
     }
@@ -436,9 +447,12 @@ export class ModelQuery<M extends AnyModel, B extends AnyModel = M> {
           `'${String(second)}' is not a comparison where() knows. Use one of: ${operators.join(', ')}.`,
         )
       }
+      if (third === undefined)
+        throw undefinedValue(`where('${first}', '${second}', undefined)`, first)
       this.wheres.push(compare(boolean, first, second.toLowerCase() as Operator, third))
       return
     }
+    if (second === undefined) throw undefinedValue(`where('${first}', undefined)`, first)
     this.wheres.push(compare(boolean, first, '=', second))
   }
 
@@ -483,7 +497,7 @@ export class ModelQuery<M extends AnyModel, B extends AnyModel = M> {
           where.values.map((value) => valueFor(column, value, info)),
         )
       case 'compare':
-        if (where.value === null || where.value === undefined) {
+        if (where.value === null) {
           if (where.operator === '=' || where.operator === '!=' || where.operator === '<>') {
             return eb(ref, where.operator === '=' ? 'is' : 'is not', null)
           }
@@ -492,6 +506,29 @@ export class ModelQuery<M extends AnyModel, B extends AnyModel = M> {
         return eb(ref, where.operator, valueFor(column, where.value, info))
     }
   }
+}
+
+/** `undefined` is a mistake (a missing value), never "no condition" and never `IS NULL`. */
+function undefinedValue(call: string, column: string) {
+  return new ModelError(
+    `${call}: the value of '${column}' is undefined. Use null to find rows where it is empty ` +
+      '(IS NULL), or leave the condition out.',
+  )
+}
+
+function inList(
+  boolean: Boolean,
+  column: string,
+  values: readonly unknown[],
+  not: boolean,
+  method: string,
+): WhereClause {
+  if (!Array.isArray(values)) {
+    throw new ModelError(`${method}('${column}', …) takes a list of values, got ${typeof values}.`)
+  }
+  if (values.includes(undefined))
+    throw undefinedValue(`${method}('${column}', [… undefined …])`, column)
+  return { boolean, kind: 'in', column, values, not }
 }
 
 function compare(boolean: Boolean, column: string, operator: Operator, value: unknown) {
@@ -506,7 +543,7 @@ export function keyIs(id: unknown): WhereClause {
 function valueFor(column: Column, value: unknown, info: TableInfo) {
   // A `like` pattern on a JSON column is text already.
   if (column.cast === 'json' && typeof value === 'string') return value
-  return writeValue(column, value, info.family)
+  return writeValue(column, value, info.family, info.timezone)
 }
 
 function wholeNumber(value: number, method: string, minimum = 0) {

@@ -25,16 +25,19 @@ export class AuthController {
   async login(request: LoginRequest) {
     const { email, password, remember, deviceName } = request.validated()
     const key = `login:${email.toLowerCase()}|${request.ip()}`
-    if (await RateLimiter.tooManyAttempts(key, 5)) {
+    // Counts this try and checks the limit in one step, so tries sent at the same time can't
+    // all slip through.
+    const allowed = await RateLimiter.attempt(key, 5, async () => {
+      if (!(await Auth.attempt(email, password, { remember: remember ?? false }))) {
+        throw new ValidationException({ email: ['These credentials do not match our records.'] })
+      }
+    })
+    if (!allowed) {
       const seconds = await RateLimiter.availableIn(key)
       throw new TooManyRequestsException(
         `Too many login attempts. Please try again in ${seconds} seconds.`,
         seconds,
       )
-    }
-    if (!(await Auth.attempt(email, password, { remember: remember ?? false }))) {
-      await RateLimiter.hit(key)
-      throw new ValidationException({ email: ['These credentials do not match our records.'] })
     }
     await RateLimiter.clear(key)
     return loggedIn(Auth.userOrFail(), deviceName ?? clientName(request.header('user-agent')))

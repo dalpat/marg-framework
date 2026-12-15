@@ -113,6 +113,8 @@ export async function startAppWith(
   const { nest, facades, appFolder, config, stop } = booted
   try {
     const app = nest as INestApplication
+    // Behind a load balancer: which proxies' X-Forwarded-* headers count (none by default).
+    trustProxies(app, config.app.trustedProxies)
     // Marg's parts can see the request being handled (`paginate()` reads `?page=`).
     app.use(trackRequests)
     // Files in public/ (the built frontend too), and the page for client-side routes. A missing
@@ -333,6 +335,28 @@ async function bootApp(bootstrapFile: string, mode: BootMode, testing: TestingSt
   }
 }
 
+/**
+ * Express's `trust proxy`, from `TRUSTED_PROXIES` (Laravel's TrustProxies): the client's IP
+ * (`request.ip()`), the scheme and the host come from `X-Forwarded-For`, `-Proto` and `-Host`
+ * only when the request comes through one of these proxies. Nothing is trusted by default, so a
+ * client can't pick its own IP (and dodge the login limit) by sending the header itself. `*` (or
+ * `**`) trusts the proxy that connects to the app, like Laravel's.
+ */
+function trustProxies(app: INestApplication, proxies: readonly string[]) {
+  const list = proxies.map((proxy) => proxy.trim()).filter((proxy) => proxy !== '')
+  const setting =
+    list.length === 0 ? false : list.some((proxy) => proxy === '*' || proxy === '**') ? 1 : list
+  const express = app.getHttpAdapter().getInstance() as { set(name: string, value: unknown): void }
+  try {
+    express.set('trust proxy', setting)
+  } catch (error) {
+    throw new ConfigError([
+      `app.trustedProxies (TRUSTED_PROXIES) is ${JSON.stringify(list.join(', '))}: ${(error as Error).message}. ` +
+        'Use IP addresses or ranges (10.0.0.0/8), loopback, linklocal, uniquelocal, or * for the proxy in front of the app',
+    ])
+  }
+}
+
 /** Nest's logger for commands: Nest's start-up lines are left out, its warnings and errors kept. */
 class QuietNestLogger extends NestLogger {
   override log() {}
@@ -353,7 +377,7 @@ async function connectDatabase(
   const database = (config as { database?: unknown }).database
   if (database === undefined) return new DatabaseManager(undefined)
   const { readConnectionSettings } = await import('../db/settings.js')
-  const settings = readConnectionSettings(database, appFolder)
+  const settings = readConnectionSettings(database, appFolder, config.app.timezone)
   const test = testing === undefined ? undefined : await testing.database(settings)
   // Each query is a `debug` line (SQL with `?` for values, never the values: they may be secret).
   const onQuery = logger.isEnabled('debug')

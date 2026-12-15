@@ -55,6 +55,10 @@ export interface SqliteTable {
   indexes: SqliteIndex[]
   foreignKeys: SqliteForeignKey[]
   hasGeneratedColumns: boolean
+  /** What a rebuild can't carry over (CHECK, COLLATE, …), for the error. */
+  unkept: string[]
+  /** The table's triggers (`create trigger …`), made again after a rebuild. */
+  triggers: { name: string; sql: string }[]
 }
 
 /** @internal Applies the commands of one `schema.table(…)` on SQLite. */
@@ -323,6 +327,15 @@ async function rebuildTable(db: AnyKysely, table: SqliteTable) {
       `Marg can't rebuild the SQLite table '${table.name}': it has generated columns.`,
     )
   }
+  // Nothing may be lost silently (DESIGN section 9): refuse what the new table can't keep.
+  if (table.unkept.length > 0) {
+    throw new MigrationError(
+      `Marg can't rebuild the SQLite table '${table.name}': it has ${table.unkept.join(', ')}, ` +
+        'which a rebuild would lose. Change this table with raw SQL in the migration ' +
+        '(sql`…`.execute(DB.kysely())): make the new table, copy the rows, drop the old one, ' +
+        'rename the new one.',
+    )
+  }
 
   const temporary = `__temp__${table.name}`
   let builder: CreateTableBuilder<string, string> = db.schema.createTable(temporary)
@@ -380,6 +393,19 @@ async function rebuildTable(db: AnyKysely, table: SqliteTable) {
     let indexBuilder = db.schema.createIndex(index.name).on(table.name).columns(index.columns)
     if (index.unique) indexBuilder = indexBuilder.unique()
     await indexBuilder.execute()
+  }
+
+  // Dropping the old table dropped its triggers: make them again, as they were.
+  for (const trigger of table.triggers) {
+    try {
+      await sql.raw(trigger.sql).execute(db)
+    } catch (error) {
+      throw new MigrationError(
+        `Marg rebuilt the SQLite table '${table.name}', but could not make its trigger ` +
+          `'${trigger.name}' again: ${(error as Error).message}. Drop the trigger before this ` +
+          'change, and create it again after it.',
+      )
+    }
   }
 }
 
@@ -483,6 +509,13 @@ export async function readSqliteTable(db: AnyKysely, name: string): Promise<Sqli
       namesBySql.get(foreign.columns.join(',')) ?? indexName(name, foreign.columns, 'foreign')
   }
 
+  const triggers = await sql<{
+    name: string
+    sql: string | null
+  }>`select name, sql from sqlite_master where type = 'trigger' and tbl_name = ${name} order by name`.execute(
+    db,
+  )
+
   return {
     name,
     columns,
@@ -491,7 +524,28 @@ export async function readSqliteTable(db: AnyKysely, name: string): Promise<Sqli
     indexes,
     foreignKeys,
     hasGeneratedColumns: columnRows.rows.some((row) => row.hidden !== 0),
+    unkept: unkeptParts(tableSql),
+    triggers: triggers.rows.flatMap((row) =>
+      row.sql === null ? [] : [{ name: row.name, sql: row.sql }],
+    ),
   }
+}
+
+/**
+ * The parts of a CREATE TABLE that Marg's rebuild does not read, so it would lose them: CHECK
+ * constraints, COLLATE, ON CONFLICT clauses, and the STRICT / WITHOUT ROWID table options.
+ * Quoted text and names are left out first, so a default like 'check' is not one.
+ */
+function unkeptParts(tableSql: string): string[] {
+  const code = tableSql.replace(/'(?:[^']|'')*'|"(?:[^"]|"")*"|`(?:[^`]|``)*`|\[[^\]]*\]/g, ' ')
+  const parts: string[] = []
+  if (/\bcheck\s*\(/i.test(code)) parts.push('a CHECK constraint')
+  if (/\bcollate\b/i.test(code)) parts.push('COLLATE')
+  if (/\bon\s+conflict\b/i.test(code)) parts.push('ON CONFLICT')
+  const options = code.slice(code.lastIndexOf(')') + 1)
+  if (/\bstrict\b/i.test(options)) parts.push('STRICT')
+  if (/\bwithout\s+rowid\b/i.test(options)) parts.push('WITHOUT ROWID')
+  return parts
 }
 
 /** The names in `constraint "name" foreign key (…)` of a CREATE TABLE, by their columns. */

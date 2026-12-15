@@ -38,6 +38,9 @@ marg migrate:fresh --seed  # drop everything, migrate, seed (deletes all data)
   `dateTime`, `timestamp`, `json`, `foreignId`, `timestamps()` and more.
 - Modifiers: `.nullable()`, `.default(…)`, `.unique()`, `.index()`.
 - Change a table: `schema.table('posts', (table) => { … })`.
+- SQLite rebuilds a table for some changes (a column's type, a foreign key). Its indexes,
+  foreign keys and triggers come along. A table made with raw SQL that has a `CHECK`, `COLLATE`,
+  `STRICT` or `WITHOUT ROWID` is refused with a clear error instead of losing them.
 
 ## Types come from the migrations
 
@@ -68,6 +71,9 @@ export class Post extends Model<'posts'> {
   the database is snake_case (`user_id`).
 - The table is the plural of the class: `Post` → `posts`.
 - Casts are automatic: booleans, dates (`Date`), JSON, decimals (exact text).
+- Dates are stored as the wall time of `APP_TIMEZONE` (default `UTC`, like Laravel):
+  `2026-12-10 09:30:00`, the same text on every database, whatever time zone the server has.
+- A change inside a JSON value (`post.meta.theme = 'dark'`) is saved by `save()`.
 - `static override hidden = ['password']` leaves fields out of JSON.
 
 ## Query
@@ -81,6 +87,14 @@ const page = await Post.query().paginate(15) // reads ?page=
 
 Also: `all`, `first`, `firstWhere`, `orWhere`, `whereIn`, `whereNull`, `orderBy`, `count`,
 `exists`, and on a query `update({ … })` and `delete()`.
+
+Conditions are checked, so a mistake never widens a query (or a delete):
+
+- `undefined` is an error: `where({ id: maybeId })`, `where('id', undefined)`,
+  `whereIn('id', [undefined])`. Use `null` for `IS NULL`. `find(undefined)` gives `null`.
+- `where({})` is an error (it would match every row). To mean every row, leave `where` out.
+- Values must be plain: text, a number, a boolean, a `Date` or `null`. An object or array (say,
+  from an unchecked request body) is an error, except for a JSON column. Writes too.
 
 ## Relations: load them with `with`
 
@@ -142,6 +156,7 @@ DB_CONNECTION=pgsql
 DATABASE_URL=postgres://user:password@127.0.0.1:5432/my_app   # or DB_HOST, DB_PORT, …
 ```
 
-Then `marg migrate`.
+Then `marg migrate`. For TLS, add `?sslmode=require` (or `verify-full`) to `DATABASE_URL`, or set
+`DB_SSLMODE` (see [Deployment](deployment.md#database-over-tls)).
 
 Next: [Auth and policies](auth-and-policies.md)

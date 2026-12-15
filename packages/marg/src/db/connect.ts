@@ -1,8 +1,11 @@
-import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { dirname, join } from 'node:path'
+import type { ConnectionOptions } from 'node:tls'
 import { pathToFileURL } from 'node:url'
 import {
+  CompiledQuery,
+  type DatabaseConnection,
   type Dialect,
   type Driver,
   Kysely,
@@ -18,7 +21,9 @@ import {
   describeLocation,
   driverTitle,
   type ServerSettings,
+  type SslSettings,
 } from './settings.js'
+import { parseWallTime, wallTime } from './time-zone.js'
 
 /** How `openDatabase` opens the database. */
 export interface OpenOptions {
@@ -120,6 +125,15 @@ async function createDialect(
     }
     case 'pgsql': {
       const { default: pg } = await importDriver<typeof import('pg')>(appFolder, 'pg')
+      const timezone = timeZoneOf(settings)
+      // `timestamp` and `date` have no time zone: they hold the app time zone's wall time.
+      const asDate = (value: string) => parseWallTime(value, timezone) ?? value
+      const parsers: Readonly<Record<number, (value: string) => unknown>> = {
+        // bigint (int8) as a number, like PHP's int: ids made by `table.id()` are numbers.
+        20: (value) => Number(value),
+        1082: asDate, // date
+        1114: asDate, // timestamp without time zone
+      }
       const pool = new pg.Pool({
         host: settings.host,
         port: settings.port,
@@ -127,11 +141,11 @@ async function createDialect(
         user: settings.username,
         password: settings.password,
         connectionTimeoutMillis: 10_000,
+        ...(settings.ssl === undefined ? {} : { ssl: pgTls(settings.ssl) }),
         types: {
-          // bigint (int8) as a number, like PHP's int: ids made by `table.id()` are numbers.
           getTypeParser: ((oid: number, format?: 'text' | 'binary') =>
-            oid === 20 && format !== 'binary'
-              ? (value: string) => Number(value)
+            format !== 'binary' && parsers[oid] !== undefined
+              ? parsers[oid]
               : pg.types.getTypeParser(oid, format)) as typeof pg.types.getTypeParser,
         },
       })
@@ -139,11 +153,20 @@ async function createDialect(
       pool.on('error', (error) => {
         console.error(`The PostgreSQL connection broke: ${error.message}`)
       })
-      return new PostgresDialect({ pool })
+      return new PostgresDialect({
+        pool,
+        // `now()` and `timestamptz` work in the app's time zone, whatever the server's is.
+        onCreateConnection: async (connection) => {
+          await connection.executeQuery(
+            CompiledQuery.raw(`select set_config('TimeZone', $1, false)`, [timezone]),
+          )
+        },
+      })
     }
     case 'mysql':
     case 'mariadb': {
       const { default: mysql } = await importDriver<typeof import('mysql2')>(appFolder, 'mysql2')
+      const timezone = timeZoneOf(settings)
       return new MysqlDialect({
         pool: mysql.createPool({
           host: settings.host,
@@ -152,9 +175,77 @@ async function createDialect(
           password: settings.password,
           ...(settings.database === '' ? {} : { database: settings.database }),
           connectTimeout: 10_000,
+          // An object value is sent as text, never as `key = value` SQL: with the default,
+          // `where token = ?` and `{ "token": 1 }` became `token = \`token\` = 1` (always true).
+          stringifyObjects: true,
+          ...(settings.ssl === undefined || settings.ssl.mode === 'disable'
+            ? {}
+            : { ssl: mysqlTls(settings.ssl) }),
+          // `datetime`, `timestamp` and `date` hold the app time zone's wall time.
+          typeCast: (field, next) => {
+            if (
+              field.type === 'DATETIME' ||
+              field.type === 'TIMESTAMP' ||
+              field.type === 'DATE' ||
+              field.type === 'NEWDATE'
+            ) {
+              const text = field.string()
+              return text === null ? null : (parseWallTime(text, timezone) ?? text)
+            }
+            return next()
+          },
         }),
+        // `timestamp` columns and `now()` work in the app's time zone, whatever the server's is.
+        onCreateConnection: async (connection) => {
+          try {
+            await connection.executeQuery(
+              CompiledQuery.raw('set time_zone = ?', [
+                timezone === 'UTC' || timezone === 'Etc/UTC' ? '+00:00' : timezone,
+              ]),
+            )
+          } catch (error) {
+            throw new DatabaseError(
+              `${driverTitle(settings.driver)} does not know the time zone '${timezone}' ` +
+                '(APP_TIMEZONE). Load its time zone tables (mysql_tzinfo_to_sql), or use ' +
+                `APP_TIMEZONE=UTC. (${(error as Error).message})`,
+            )
+          }
+        },
       })
     }
+  }
+}
+
+/** The app's time zone (`APP_TIMEZONE`): dates are stored as its wall time. */
+function timeZoneOf(settings: ConnectionSettings) {
+  return settings.timezone ?? 'UTC'
+}
+
+/** `pg`'s TLS options for an `sslmode`, like libpq: `require` encrypts, `verify-*` check too. */
+function pgTls(ssl: SslSettings): ConnectionOptions | false {
+  if (ssl.mode === 'disable') return false
+  const ca = ssl.rootCert === undefined ? {} : { ca: readCertificate(ssl.rootCert) }
+  if (ssl.mode === 'require') return { ...ca, rejectUnauthorized: false }
+  if (ssl.mode === 'verify-ca') {
+    return { ...ca, rejectUnauthorized: true, checkServerIdentity: () => undefined }
+  }
+  return { ...ca, rejectUnauthorized: true }
+}
+
+/** `mysql2`'s TLS options for an `sslmode` (MySQL's REQUIRED, VERIFY_CA, VERIFY_IDENTITY). */
+function mysqlTls(ssl: SslSettings) {
+  const ca = ssl.rootCert === undefined ? {} : { ca: readCertificate(ssl.rootCert) }
+  if (ssl.mode === 'require') return { ...ca, rejectUnauthorized: false }
+  return { ...ca, rejectUnauthorized: true, verifyIdentity: ssl.mode === 'verify-full' }
+}
+
+function readCertificate(file: string) {
+  try {
+    return readFileSync(file, 'utf8')
+  } catch (error) {
+    throw new DatabaseError(
+      `Marg cannot read the CA certificate ${file} (sslrootcert / DB_SSLROOTCERT): ${(error as Error).message}`,
+    )
   }
 }
 
@@ -193,17 +284,74 @@ function withClearErrors(dialect: Dialect, settings: ConnectionSettings): Dialec
             return typeof value === 'function' ? value.bind(target) : value
           }
           return async (...args: unknown[]) => {
+            let result: unknown
             try {
-              return await (value as (...args: unknown[]) => Promise<unknown>).apply(target, args)
+              result = await (value as (...args: unknown[]) => Promise<unknown>).apply(target, args)
             } catch (error) {
               throw connectionError(error, settings)
             }
+            return property === 'acquireConnection'
+              ? withPlainDates(result as DatabaseConnection, timeZoneOf(settings))
+              : result
           }
         },
       }) as Driver
     },
   }
 }
+
+/**
+ * A connection that sends every `Date` value as the app time zone's wall time
+ * (`2026-12-10 09:30:00`), the same text on every database, so neither the server's time zone nor
+ * Node's changes what is stored (`DB.kysely()` too, not only models).
+ */
+function withPlainDates(connection: DatabaseConnection, timezone: string): DatabaseConnection {
+  let wrapped = plainDateConnections.get(connection)
+  if (wrapped !== undefined) return wrapped
+  const plain = (query: CompiledQuery): CompiledQuery =>
+    query.parameters.some((value) => value instanceof Date)
+      ? {
+          ...query,
+          parameters: query.parameters.map((value) =>
+            value instanceof Date && !Number.isNaN(value.getTime())
+              ? wallTime(value, timezone, true)
+              : value,
+          ),
+        }
+      : query
+  // Kysely sets its own `executeQuery` (for query logging) on the connection it gets: that lands
+  // here, in front of these, and the driver's own connection is left as it is.
+  const own: Record<string | symbol, unknown> = {
+    executeQuery: (query: CompiledQuery, ...rest: unknown[]) =>
+      (connection.executeQuery as (...args: unknown[]) => unknown).call(
+        connection,
+        plain(query),
+        ...rest,
+      ),
+    streamQuery: (query: CompiledQuery, ...rest: unknown[]) =>
+      (connection.streamQuery as (...args: unknown[]) => unknown).call(
+        connection,
+        plain(query),
+        ...rest,
+      ),
+  }
+  wrapped = new Proxy(connection, {
+    get(target, property) {
+      if (Object.hasOwn(own, property)) return own[property]
+      const value = Reflect.get(target, property)
+      return typeof value === 'function' ? value.bind(target) : value
+    },
+    set(_, property, value) {
+      own[property] = value
+      return true
+    },
+  })
+  plainDateConnections.set(connection, wrapped)
+  return wrapped
+}
+
+/** One wrapper per driver connection, so Kysely sees the same connection each time. */
+const plainDateConnections = new WeakMap<DatabaseConnection, DatabaseConnection>()
 
 /** Turns a driver's connection error into a message that says what to check in `.env`. */
 export function connectionError(error: unknown, settings: ConnectionSettings): unknown {

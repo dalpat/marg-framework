@@ -13,6 +13,7 @@ import {
   tableInfo,
   tableInfoByName,
   tableName,
+  writeValue,
 } from './table-info.js'
 import { type AnyModel, type RelationInfo, relationMark } from './types.js'
 
@@ -300,18 +301,25 @@ export class BelongsToMany<R extends AnyModel> extends Relation<R, RelationInfo<
 
   /**
    * Links models (or ids) to this one: one row each in the pivot table. `values` are extra pivot
-   * columns, with their database names.
+   * columns (`{ isFeatured: true }`, or the database name `is_featured`), cast like a model's.
    */
   async attach(ids: IdOrModel | readonly IdOrModel[], values: Fields = {}): Promise<void> {
     const list = idsOf(ids)
     if (list.length === 0) return
-    await this.pivotInfo()
+    const info = await this.pivotInfo()
+    const extra: Fields = {}
+    for (const [key, value] of Object.entries(values)) {
+      if (value === undefined) continue
+      const column =
+        info.byName.get(key) ?? columnOf(info, key, `The pivot table '${this.pivotTable}'`)
+      extra[column.name] = writeValue(column, value, info.family, info.timezone)
+    }
     const parentId = this.parentId()
     await executor()
       .insertInto(this.pivotTable)
       .values(
         list.map((id) => ({
-          ...values,
+          ...extra,
           [this.foreignPivotKey]: parentId,
           [this.relatedPivotKey]: id,
         })),
@@ -341,7 +349,8 @@ export class BelongsToMany<R extends AnyModel> extends Relation<R, RelationInfo<
   async sync(
     ids: readonly IdOrModel[],
   ): Promise<{ attached: (string | number)[]; detached: (string | number)[] }> {
-    const wanted = idsOf(ids)
+    // Each id once: `sync([1, 1])` links 1 once.
+    const wanted = [...new Map(idsOf(ids).map((id) => [keyOf(id), id])).values()]
     return DB.transaction(async () => {
       await this.pivotInfo()
       const rows = await executor()

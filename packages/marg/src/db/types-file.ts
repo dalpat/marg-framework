@@ -146,7 +146,7 @@ export async function generateTypes(db: AnyKysely, driver: DatabaseDriver): Prom
     const { rows } = await sql<{ schema: string }>`select current_schema() as schema`.execute(db)
     tables = tables.filter((table) => table.schema === rows[0]?.schema)
   }
-  const columnCasts = await readColumns(db, family)
+  const columnCasts = await readColumns(db, family, driver)
   const typeTables = sortTables(
     tables.map((table) => {
       const casts = new Map(

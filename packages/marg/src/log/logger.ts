@@ -34,8 +34,22 @@ interface Writer {
   close?(): Promise<void>
 }
 
-/** Context keys whose values are never written (they end with one of these, any case). */
-const secretKeyEndings = ['password', 'secret', 'token', 'apikey', 'authorization', 'cookie']
+/**
+ * Context keys whose values are never written: keys that name one of these anywhere, in any case
+ * and with or without `_` / `-` (`password_confirmation`, `secret_key`, `privateKey`, `X-Api-Key`).
+ */
+const secretKeyParts = [
+  'password',
+  'passwd',
+  'passphrase',
+  'secret',
+  'token',
+  'apikey',
+  'privatekey',
+  'authorization',
+  'cookie',
+  'credential',
+]
 
 /**
  * The app's logger, like Laravel's `Log`. The settings come from `.env` only: `LOG_LEVEL`,
@@ -254,14 +268,21 @@ function logAssertionError(problem: string, lines: readonly LoggedLine[]) {
 /** `{"time":…,"level":"info","message":…,"context":{…},"request":{"id":…,"method":…,"path":…}}` */
 function jsonLine(record: LogRecord) {
   const context = plain(record.context)
-  return `${JSON.stringify({
-    time: record.time.toISOString(),
-    level: record.level,
-    message: interpolate(record.message, record.context),
-    ...(record.target === undefined ? {} : { target: record.target }),
-    context,
-    ...(record.request === undefined ? {} : { request: record.request }),
-  })}\n`
+  return `${lineSeparatorsEscaped(
+    JSON.stringify({
+      time: record.time.toISOString(),
+      level: record.level,
+      message: interpolate(record.message, record.context),
+      ...(record.target === undefined ? {} : { target: record.target }),
+      context,
+      ...(record.request === undefined ? {} : { request: record.request }),
+    }),
+  )}\n`
+}
+
+/** JSON keeps U+2028 and U+2029 as they are; some log viewers break lines there. */
+function lineSeparatorsEscaped(json: string) {
+  return json.replace(/\u2028/g, '\\u2028').replace(/\u2029/g, '\\u2029')
 }
 
 /**
@@ -275,13 +296,15 @@ function textLine(record: LogRecord, colors: NodeJS.WriteStream | undefined) {
     paint('gray', `[${localTime(record.time)}]`),
     paint(levelColor(record.level), `${record.level.toUpperCase()}:`),
   ]
-  if (record.target !== undefined) parts.push(paint('yellow', `[${record.target}]`))
-  parts.push(interpolate(record.message, record.context))
+  if (record.target !== undefined) parts.push(paint('yellow', `[${oneLine(record.target)}]`))
+  // A message is one line: a newline or a terminal code from user input can't fake a log line.
+  parts.push(oneLine(interpolate(record.message, record.context)))
   const context = plain(record.context) as Record<string, unknown>
   const stacks = Object.values(record.context)
     .filter((value): value is Error => value instanceof Error && value.stack !== undefined)
-    .map((error) => error.stack as string)
-  if (Object.keys(context).length > 0) parts.push(JSON.stringify(withoutStacks(context)))
+    .map(stackText)
+  if (Object.keys(context).length > 0)
+    parts.push(lineSeparatorsEscaped(JSON.stringify(withoutStacks(context))))
   if (record.request !== undefined) {
     parts.push(
       paint(
@@ -296,6 +319,35 @@ function textLine(record: LogRecord, colors: NodeJS.WriteStream | undefined) {
   }
   const stackLines = stacks.map((stack) => `\n${paint('gray', stack)}`).join('')
   return `${parts.join(' ')}${stackLines}\n`
+}
+
+/**
+ * Text for one log line: newlines, carriage returns, terminal escape codes and other control
+ * characters written as `\n`, `\r`, `\x1b`, … (JSON lines escape them already).
+ */
+function oneLine(text: string): string {
+  // biome-ignore lint/suspicious/noControlCharactersInRegex: these are what it escapes.
+  return text.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g, (character) => {
+    if (character === '\n') return '\\n'
+    if (character === '\r') return '\\r'
+    if (character === '\t') return '\\t'
+    const code = character.charCodeAt(0)
+    return code > 0xff
+      ? `\\u${code.toString(16).padStart(4, '0')}`
+      : `\\x${code.toString(16).padStart(2, '0')}`
+  })
+}
+
+/**
+ * An error's stack for the lines below a text line. Its message is one line (it may hold user
+ * input); the `at …` lines below it are the stack's own.
+ */
+function stackText(error: Error): string {
+  const stack = error.stack as string
+  const head = `${error.name}: ${error.message}`
+  const body = stack.startsWith(head) ? stack.slice(head.length) : stack
+  const lines = body.split('\n').map((line) => oneLine(line))
+  return stack.startsWith(head) ? `${oneLine(head)}${lines.join('\n')}` : lines.join('\n')
 }
 
 function levelColor(level: LogLevel): Parameters<typeof styleText>[0] {
@@ -327,8 +379,8 @@ function interpolate(message: string, context: Record<string, unknown>) {
 }
 
 function isSecret(key: string) {
-  const normalized = key.toLowerCase().replace(/[_-]/g, '')
-  return secretKeyEndings.some((ending) => normalized.endsWith(ending))
+  const normalized = key.toLowerCase().replace(/[_\-\s.]/g, '')
+  return secretKeyParts.some((part) => normalized.includes(part))
 }
 
 /**
@@ -354,7 +406,16 @@ function plain(value: unknown, depth = 0): unknown {
   if (Array.isArray(value)) return value.map((item) => plain(item, depth + 1))
   const json = (value as { toJSON?: unknown }).toJSON
   if (typeof json === 'function') return plain(json.call(value), depth + 1)
-  if (value instanceof Map || value instanceof Set) return inspect(value, { breakLength: Infinity })
+  // Maps and Headers by their keys, like objects (a headers Map holds `authorization` too).
+  if (value instanceof Map || (typeof Headers !== 'undefined' && value instanceof Headers)) {
+    const result: Record<string, unknown> = {}
+    for (const [key, item] of (value as Map<unknown, unknown>).entries()) {
+      const name = typeof key === 'string' ? key : inspect(key, { breakLength: Infinity })
+      result[name] = isSecret(name) ? '[hidden]' : plain(item, depth + 1)
+    }
+    return result
+  }
+  if (value instanceof Set) return [...value].map((item) => plain(item, depth + 1))
   const result: Record<string, unknown> = {}
   for (const [key, item] of Object.entries(value)) {
     result[key] = isSecret(key) ? '[hidden]' : plain(item, depth + 1)

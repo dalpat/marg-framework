@@ -35,7 +35,10 @@ interface ExpressRequest {
   path?: string
   originalUrl?: string
   url?: string
+  /** The scheme: `X-Forwarded-Proto` when the request came through a trusted proxy. */
   protocol?: string
+  /** The host (and port): `X-Forwarded-Host` when the request came through a trusted proxy. */
+  host?: string
   headers?: { host?: string | undefined; 'x-request-id'?: string | string[] | undefined }
   user?: unknown
 }
@@ -64,7 +67,7 @@ export function trackRequests(
     typeof request.query === 'object' && request.query !== null
       ? (request.query as Record<string, unknown>)
       : {}
-  const host = request.headers?.host ?? 'localhost'
+  const host = request.host ?? request.headers?.host ?? 'localhost'
   requests.run(
     {
       id,

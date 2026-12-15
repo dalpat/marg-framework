@@ -12,6 +12,8 @@ import { apiPrefix } from '../core/frontend.js'
 /** The request, as the check needs it (it is Express's request). */
 export interface StatefulCheckRequest {
   readonly headers: IncomingHttpHeaders
+  /** Express's host: the Host header, or X-Forwarded-Host from a trusted proxy. */
+  readonly host?: string | undefined
   readonly originalUrl?: string | undefined
   readonly url?: string | undefined
 }
@@ -54,6 +56,17 @@ export class OwnSites {
     return site === 'same-origin' || site === 'none'
   }
 
+  /**
+   * Where a request says it comes from, by its `Origin` (else `Referer`): `'own'` (one of the
+   * app's sites), `'other'` (another site, or `Origin: null`), or `undefined` when it says nothing
+   * (curl and API tools; a browser always sends `Origin` with a POST).
+   */
+  comesFrom(request: StatefulCheckRequest): 'own' | 'other' | undefined {
+    const page = header(request, 'origin') ?? header(request, 'referer')
+    if (page === undefined) return undefined
+    return this.isOwn(page, request) ? 'own' : 'other'
+  }
+
   /** True when the page `url` (an Origin or Referer) is one of the app's sites, or this host. */
   private isOwn(url: string, request: StatefulCheckRequest): boolean {
     let page: URL
@@ -65,8 +78,9 @@ export class OwnSites {
     if (page.host === '') return false
     if (this.hosts.has(page.host)) return true
     // Same origin: the page and the request have the same host (the Host header, which a
-    // browser sets itself). Works behind `marg dev` too: it passes the Host header on.
-    const host = header(request, 'host')
+    // browser sets itself; X-Forwarded-Host behind a trusted proxy). Works behind `marg dev`
+    // too: it passes the Host header on.
+    const host = request.host ?? header(request, 'host')
     if (host === undefined) return false
     try {
       return new URL(`${page.protocol}//${host}`).host === page.host

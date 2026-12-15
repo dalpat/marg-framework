@@ -77,7 +77,8 @@ export class MemoryStore implements CacheStore {
 
   async acquireLock(name: string, owner: string, seconds: number) {
     const lock = this.locks.get(name)
-    if (lock !== undefined && lock.owner !== owner && lock.expiresAt > now()) return false
+    // Taken (by anyone, this owner too: a shared `Lock` object must not run twice at once).
+    if (lock !== undefined && lock.expiresAt > now()) return false
     this.locks.set(name, { owner, expiresAt: expiry(seconds) })
     return true
   }

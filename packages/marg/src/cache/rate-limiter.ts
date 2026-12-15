@@ -10,6 +10,13 @@ function nowSeconds() {
   return Math.floor(currentTime() / 1000)
 }
 
+/**
+ * What `attempt` gives: the callback's result, `true` when it gives nothing, `false` when there
+ * were too many attempts.
+ */
+// biome-ignore lint/suspicious/noConfusingVoidType: a callback with no result returns `void`.
+export type Attempted<Result> = Exclude<Result, undefined | null | void> | boolean
+
 /** The rate limiter of a running app. Use it through the `RateLimiter` facade. */
 export class RateLimiterManager {
   /** Counts in a cache store (`CACHE_LIMITER`, default: the `CACHE_STORE`). */
@@ -20,7 +27,37 @@ export class RateLimiterManager {
     return { count: `limiter:${key}`, timer: `limiter:${key}:timer` }
   }
 
-  /** True when `key` has `maxAttempts` (or more) attempts in its current window. */
+  /**
+   * Counts an attempt and runs `callback` if it is within `maxAttempts`, like Laravel's
+   * `RateLimiter::attempt()`. Gives what `callback` gives (`true` when it gives nothing), or
+   * `false` without running it when there were too many attempts. The attempt is counted first,
+   * in one atomic step, so attempts that come at the same moment can never all pass: of 20
+   * parallel logins with a limit of 5, exactly 5 run.
+   *
+   * ```ts
+   * const allowed = await RateLimiter.attempt(`report:${user.id}`, 3, () => sendReport(user))
+   * if (allowed === false) throw new TooManyRequestsException('Too many reports.')
+   * ```
+   */
+  async attempt<Result>(
+    key: string,
+    maxAttempts: number,
+    callback: () => Result | Promise<Result>,
+    decaySeconds = 60,
+  ): Promise<Attempted<Result>> {
+    if (!Number.isInteger(maxAttempts) || maxAttempts < 1) {
+      throw new TypeError(`maxAttempts must be a whole number of 1 or more, got ${maxAttempts}.`)
+    }
+    if ((await this.hit(key, decaySeconds)) > maxAttempts) return false
+    const result = await callback()
+    return (result ?? true) as Attempted<Result>
+  }
+
+  /**
+   * True when `key` has `maxAttempts` (or more) attempts in its current window. Checking first
+   * and counting later (`hit`) lets attempts that come at the same moment all pass the check: to
+   * limit something, use `attempt()`, which counts and checks in one step.
+   */
   async tooManyAttempts(key: string, maxAttempts: number): Promise<boolean> {
     return (await this.attempts(key)) >= maxAttempts
   }
@@ -71,11 +108,14 @@ export class RateLimiterManager {
  *
  * ```ts
  * const key = `login:${email}|${request.ip()}`
- * if (await RateLimiter.tooManyAttempts(key, 5)) {
+ * // Counts this try and checks the limit in one step (a window of 60 seconds).
+ * const allowed = await RateLimiter.attempt(key, 5, async () => {
+ *   if (!(await Auth.attempt(email, password))) throw new ValidationException({ email: ['…'] })
+ * })
+ * if (!allowed) {
  *   const seconds = await RateLimiter.availableIn(key)
  *   throw new TooManyRequestsException(`Too many login attempts. Please try again in ${seconds} seconds.`, seconds)
  * }
- * await RateLimiter.hit(key) // a window of 60 seconds
  * await RateLimiter.clear(key)
  * ```
  */

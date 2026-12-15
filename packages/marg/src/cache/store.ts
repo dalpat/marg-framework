@@ -29,7 +29,7 @@ export interface CacheStore {
   /** Deletes expired items (and expired locks). Gives how many. */
   prune(): Promise<number>
 
-  /** Takes the lock `name` for `owner`, when it is free (or expired, or already this owner's). */
+  /** Takes the lock `name` for `owner` when it is free or expired (never again for the same owner). */
   acquireLock(name: string, owner: string, seconds: number): Promise<boolean>
   /** Frees the lock `name` only when `owner` holds it. True when it did. */
   releaseLock(name: string, owner: string): Promise<boolean>

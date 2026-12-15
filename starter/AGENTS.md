@@ -227,7 +227,8 @@ export default migration({
   namespaces or constructor parameter properties in them. A production server with only
   `dist/` runs the compiled files.
 - SQLite can't change every part of a table; Marg fixes that for you (it rebuilds the table and
-  keeps the rows). Adding a NOT NULL column without a default to an existing table is an error:
+  keeps the rows, indexes, foreign keys and triggers; a raw-SQL table with `CHECK`, `COLLATE`,
+  `STRICT` or `WITHOUT ROWID` is refused with an error rather than losing them). Adding a NOT NULL column without a default to an existing table is an error:
   add `.default(…)` or `.nullable()`.
 
 ### Migrate and roll back
@@ -264,6 +265,9 @@ DATABASE_URL=postgres://user:password@127.0.0.1:5432/my_app   # when set, it win
 
 `DATABASE_URL` (like Laravel's `url`) wins over the `DB_*` parts; parts it leaves out come from
 `DB_*`. Its scheme (`postgres://`, `mysql://`, `mariadb://`, `sqlite:`) also picks the driver.
+TLS: `?sslmode=require` (or `verify-ca`, `verify-full`; `&sslrootcert=ca.pem`) in the URL, or
+`DB_SSLMODE` / `DB_SSLROOTCERT`. Any other URL parameter, and `sslmode=prefer`, is an error.
+Dates are stored as `APP_TIMEZONE`'s wall time (default `UTC`), the same on every database.
 Then run `marg migrate`. If the app can't reach the database, start-up and `migrate` say which
 host failed and which `.env` keys to check.
 
@@ -336,7 +340,8 @@ export class Post extends Model<'posts'> {
 - Casts are automatic from the column types, the same on every database: `boolean` columns are
   `true`/`false`, date and time columns are `Date`, `json` columns are the parsed value, `decimal`
   columns are exact text (`'10.50'`). Other columns: integers are `number`, strings and text are
-  `string`. There is no `casts` list.
+  `string`. There is no `casts` list. A change inside a JSON value (`post.meta.theme = 'dark'`)
+  is saved by `save()`.
 - `static override hidden = ['password']` leaves fields out of JSON. `createdAt`/`updatedAt`
   are filled when you save (turn off: `static override timestamps = false`).
 - Names are typed: a wrong column, relation or scope name is a TypeScript error.
@@ -354,7 +359,10 @@ const page = await Post.query().with('author').paginate(15) // page from ?page=,
 Also: `Post.all()`, `find` (null when missing), `first`, `where({ … })`, `orWhere`, `whereIn`,
 `whereNotIn`, `whereNull`, `whereNotNull`, `where((query) => …)` for brackets, `orderBy`,
 `latest`/`oldest` (by `createdAt`), `take`/`skip`, `count`, `exists`, and on a query `update({ … })`
-and `delete()`. Return a model, a list or a page from a controller: it goes out as JSON with
+and `delete()`. A condition never widens a query: `undefined` (`where({ id: maybeId })`,
+`where('id', undefined)`) and `where({})` throw a `ModelError` (use `null` for `IS NULL`;
+`find(undefined)` is `null`), and values must be plain (text, number, boolean, `Date`, `null`;
+objects and arrays only for JSON columns), in writes too. Return a model, a list or a page from a controller: it goes out as JSON with
 camelCase keys. A page is `{ data, currentPage, perPage, total, lastPage, from, to, path,
 firstPageUrl, lastPageUrl, nextPageUrl, prevPageUrl, links }` (URLs keep the other query values).
 
@@ -552,7 +560,8 @@ Login is built in, the Laravel Sanctum way:
   no CSRF headers needed.
 - `/api` uses cookies only for requests from your own site (`Origin`/`Referer` = `APP_URL`,
   localhost on `PORT`, or `STATEFUL_DOMAINS`). Other requests: cookies ignored, none set.
-  `routes/web.ts` always uses cookies + CSRF.
+  `routes/web.ts` always uses cookies + CSRF; a login there from another site (by `Origin`,
+  `Referer` or `Sec-Fetch-Site`) needs the CSRF token.
 
 ### The endpoints (your code)
 
@@ -621,6 +630,7 @@ user.currentAccessToken() // the token of this request, or null
 ```
 
 - Only a SHA-256 hash is stored. `createToken(name, abilities, { expiresAt })` for expiry.
+- `GET`/`DELETE /api/tokens` need the session or a token with `*` (a `posts:read` token: 403).
 - Expired tokens are rejected. `marg auth:prune-tokens` deletes old ones.
 
 ### Your frontend: cookies and CSRF
@@ -635,6 +645,8 @@ user.currentAccessToken() // the token of this request, or null
 
 ### Settings
 
+- Behind a load balancer: `TRUSTED_PROXIES=*` (or IPs/ranges), so `request.ip()` and links use
+  `X-Forwarded-*` (like Laravel's TrustProxies). Default: nothing trusted.
 - `.env`: `APP_URL` (your site; default `http://localhost:<PORT>`), `STATEFUL_DOMAINS` (more
   sites that use cookies, comma list), `APP_KEY` (signs the cookies; the app does not start
   without it; `marg new` sets it),
@@ -648,13 +660,18 @@ user.currentAccessToken() // the token of this request, or null
 import { RateLimiter } from 'marg/cache'
 import { TooManyRequestsException } from 'marg/http'
 
-if (await RateLimiter.tooManyAttempts(key, 5)) {
+// Counts this try and checks the limit in one step (60 seconds); the work runs only if allowed.
+const allowed = await RateLimiter.attempt(key, 5, async () => {
+  /* the work; throw to refuse */
+})
+if (!allowed) {
   const seconds = await RateLimiter.availableIn(key)
   throw new TooManyRequestsException(`Try again in ${seconds} seconds.`, seconds) // 429
 }
-await RateLimiter.hit(key) // counts for 60 seconds
 await RateLimiter.clear(key)
 ```
+
+`tooManyAttempts` + `hit` later is not atomic (parallel tries all pass): limit with `attempt`.
 
 ### Advanced: your own way to find the user
 
@@ -674,7 +691,7 @@ await Cache.lock('reports', '10 seconds').run(async () => { … }) // one at a t
 
 - Also: `add` (only if missing, atomic), `forever`, `rememberForever`, `has`, `pull`, `forget`,
   `flush`, `increment`, `decrement`, `many`, `putMany`. Locks: `acquire()`, `release()`,
-  `block('5 seconds', fn)`.
+  `block('5 seconds', fn)`. A taken lock can't be taken again, even by the same `Lock` object.
 - Lifetimes: `'30 seconds'`, `'10 minutes'`, `'1 hour'`, `'2 days'`, a number of seconds or a
   `Date`. A typo is a TypeScript error. 0 or less removes the key.
 - Values are stored as JSON: `Date`s come back as `Date`s; a model comes back as its fields
@@ -699,8 +716,10 @@ Log.withContext({ tenant: tenant.id }) // added to every later line of this requ
   `LOG_DAILY_DAYS` (14; files in `storage/logs/`).
 - Every line of a request has its id (`X-Request-Id`, sent back in the response), method and path.
 - Server errors (5xx) are logged with their stack; 4xx are not. SQL queries are `debug` lines.
-- Nest's `new Logger('X').log(…)` writes through the same logger. Keys like `password` or
-  `token` are written as `[hidden]`.
+- Nest's `new Logger('X').log(…)` writes through the same logger. Keys that name `password`,
+  `secret`, `token`, `apiKey`, `privateKey`, `authorization`, `cookie` or `credential`
+  (`password_confirmation` too, and in a `Map`/`Set`/`Headers`) are written as `[hidden]`. Text
+  lines stay one line: newlines and terminal codes in a message are escaped (`\n`, `\x1b`).
 
 ## Testing
 

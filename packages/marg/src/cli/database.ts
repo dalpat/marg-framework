@@ -317,6 +317,7 @@ async function withDatabase(
   const settings = readConnectionSettings(
     (app.config as { database?: unknown }).database,
     app.folder,
+    (app.config as { app?: { timezone?: string } }).app?.timezone,
   )
 
   const open = async () => {

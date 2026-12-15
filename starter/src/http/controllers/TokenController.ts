@@ -3,10 +3,11 @@ import { Auth } from 'marg/auth'
 import type { CreateTokenRequest } from '../requests/CreateTokenRequest.js'
 
 // API tokens for scripts and mobile apps: send them as `Authorization: Bearer <token>`.
+// Listing and revoking tokens needs the session, or a token that may do everything (`*`).
 export class TokenController {
   /** GET /api/tokens: the user's tokens (never the secret part). */
   index() {
-    return Auth.userOrFail().tokens().get()
+    return manager().tokens().get()
   }
 
   /** POST /api/tokens: a new token. The plain text token is shown only now. */
@@ -24,7 +25,18 @@ export class TokenController {
   /** DELETE /api/tokens/:token: revokes one of the user's tokens. */
   @HttpCode(204)
   async destroy(@Param('token') id: string) {
-    const deleted = await Auth.userOrFail().tokens().where('id', Number(id)).delete()
+    const deleted = await manager().tokens().where('id', Number(id)).delete()
     if (deleted === 0) throw new NotFoundException()
   }
+}
+
+/** The user, when the request may manage tokens: a token with fewer abilities may not. */
+function manager() {
+  const user = Auth.userOrFail()
+  if (!user.tokenCan('*')) {
+    throw new ForbiddenException(
+      'Only the session, or a token that can do everything, manages tokens.',
+    )
+  }
+  return user
 }

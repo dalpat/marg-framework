@@ -33,8 +33,27 @@ export function hydrate<M extends object>(
   Object.assign(instance, attributes)
   const state = stateOf(instance)
   state.exists = true
-  state.original = { ...attributes }
+  state.original = snapshot(attributes)
   return instance
+}
+
+/**
+ * A copy of the values to compare with later. Objects (JSON values, Dates) are copied deeply, so
+ * a change inside one (`post.meta.theme = 'dark'`) shows as a change when the model is saved.
+ */
+export function snapshot(values: Readonly<Record<string, unknown>>): Record<string, unknown> {
+  const copy: Record<string, unknown> = {}
+  for (const [key, value] of Object.entries(values)) {
+    if (value instanceof Date) copy[key] = new Date(value.getTime())
+    else if (typeof value === 'object' && value !== null) {
+      try {
+        copy[key] = structuredClone(value)
+      } catch {
+        copy[key] = value // not cloneable (a function inside): compared as it is
+      }
+    } else copy[key] = value
+  }
+  return copy
 }
 
 /** Late-bound parts, so the query, relation and model files can use each other. */

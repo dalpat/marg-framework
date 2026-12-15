@@ -53,6 +53,8 @@ await Cache.lock('reports', '10 seconds').run(async () => {
 - Lifetimes: `'30 seconds'`, `'10 minutes'`, `'2 days'`, seconds, or a `Date`.
 - `.env`: `CACHE_STORE` = `database` (default), `memory` or `redis` (`REDIS_URL`).
 - Another store: `Cache.store('redis')`.
+- A lock is held once: `acquire()` on a lock that is taken is `false`, also for the same `Lock`
+  object or its owner (`Cache.restoreLock(name, owner)` is for `release()`).
 - `marg cache:clear`, `marg cache:prune`.
 
 ### Rate limiting
@@ -60,11 +62,19 @@ await Cache.lock('reports', '10 seconds').run(async () => {
 ```ts
 import { RateLimiter } from 'marg/cache'
 
-if (await RateLimiter.tooManyAttempts(key, 5)) {
+// Counts this try and checks the limit in one step (a window of 60 seconds).
+const allowed = await RateLimiter.attempt(key, 5, async () => {
+  // the work; it runs only while under the limit
+})
+if (!allowed) {
   // too many: throw new TooManyRequestsException(…) from marg/http
 }
-await RateLimiter.hit(key) // counts for 60 seconds
 ```
+
+- `attempt` gives the callback's result (`true` when it gives nothing), or `false` without
+  running it. Because it counts first, 20 tries sent at once can't all pass a limit of 5.
+- Also: `tooManyAttempts`, `hit`, `attempts`, `remaining`, `availableIn`, `clear`. Checking with
+  `tooManyAttempts` and counting later with `hit` is not atomic: use it to show, `attempt` to limit.
 
 ## Log
 
@@ -83,7 +93,12 @@ Log.withContext({ tenant: 'acme' }) // on every later line of this request
   - `LOG_CHANNEL`: `stderr`, `stdout`, `daily` or a list (`stderr,daily`)
   - `LOG_DAILY_DAYS` (14; files in `storage/logs/`)
 - Every line of a request has its id (`X-Request-Id`, also sent back).
-- Server errors (5xx) are logged with their stack. Keys like `password` are `[hidden]`.
+- Server errors (5xx) are logged with their stack.
+- Secrets are `[hidden]`: any key that names `password`, `secret`, `token`, `apiKey`,
+  `privateKey`, `authorization`, `cookie` or `credential` (`password_confirmation`,
+  `secret_key`), also inside a `Map`, `Set` or `Headers`.
+- Text lines stay one line: a newline or terminal code in a message (user input) is written as
+  `\n`, `\x1b`, ….
 - Nest's `Logger` writes through the same output.
 
 ## Time

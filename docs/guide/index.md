@@ -25,4 +25,3 @@ this version, for you and for your AI agent. This guide is the friendly tour.
 
 - Queues, mail, events, scheduler, file storage
 - Route model binding, `apiResource`, custom middleware, CORS settings
-- Trust-proxy settings (see [Deployment](deployment.md#behind-a-proxy))

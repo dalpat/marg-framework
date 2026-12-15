@@ -113,12 +113,16 @@ export class DatabaseStore implements CacheStore {
 
   async increment(key: string, by: number) {
     const rowKey = this.rowKey(key)
+    // MySQL: inside a transaction (REPEATABLE READ) a plain read sees the transaction's snapshot,
+    // so after another connection's change it would read the old row forever. A locking read
+    // (`for update`) reads the newest row, and holds it until the transaction ends.
+    const locking = this.database.family() === 'mysql'
     for (let attempt = 0; attempt < 50; attempt += 1) {
-      const row = await this.db()
+      const select = this.db()
         .selectFrom(this.table)
         .select(['value', 'expiration'])
         .where('key', '=', rowKey)
-        .executeTakeFirst()
+      const row = await (locking ? select.forUpdate() : select).executeTakeFirst()
       if (row === undefined) {
         const inserted = await this.insertIfMissing(this.table, {
           key: rowKey,
@@ -175,14 +179,14 @@ export class DatabaseStore implements CacheStore {
     const key = this.rowKey(name)
     const row = { key, owner, expiration: expiration(lifetime) }
     if (await this.insertIfMissing(this.lockTable, row)) return true
-    // Taken: take it over when it has expired, or when this owner holds it (one statement).
+    // Taken: take it over only when it has expired (one statement, so only one wins). Never
+    // again for the same owner: a shared `Lock` object must not run twice at once, and
+    // `restoreLock(name, owner).acquire()` must not shorten the holder's lock.
     const result = await this.db()
       .updateTable(this.lockTable)
       .set({ owner, expiration: row.expiration })
       .where('key', '=', key)
-      .where((where) =>
-        where.or([where('owner', '=', owner), where('expiration', '<=', seconds())]),
-      )
+      .where('expiration', '<=', seconds())
       .executeTakeFirst()
     return Number(result.numUpdatedRows) >= 1
   }

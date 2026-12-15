@@ -230,7 +230,7 @@ export class TestApp extends TestClient {
       query =
         value === null
           ? query.where(column.name, 'is', null)
-          : query.where(column.name, '=', writeValue(column, value, info.family))
+          : query.where(column.name, '=', writeValue(column, value, info.family, info.timezone))
     }
     const row = await query.executeTakeFirstOrThrow()
     return Number(row.count)

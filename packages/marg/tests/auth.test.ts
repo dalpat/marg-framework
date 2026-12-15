@@ -83,10 +83,30 @@ export class NoteController {
   }
 }
 `,
+  'src/http/requests/ClientRequest.ts': `import { FormRequest } from 'marg/http'
+export class ClientRequest extends FormRequest {
+  authorize() {
+    return true
+  }
+  rules() {
+    return {}
+  }
+}
+`,
+  'src/http/controllers/ClientController.ts': `import { User } from '../../models/User.js'
+import type { ClientRequest } from '../requests/ClientRequest.js'
+export class ClientController {
+  async show(request: ClientRequest) {
+    return { ip: request.ip(), path: (await User.paginate(1)).toJSON().path }
+  }
+}
+`,
 }
 
 const extraRoutes = `
+import { ClientController } from '../src/http/controllers/ClientController.js'
 import { NoteController } from '../src/http/controllers/NoteController.js'
+Route.get('/client', [ClientController, 'show'])
 Route.get('/whoami', [NoteController, 'whoami'])
 Route.patch('/notes/:note', [NoteController, 'update'])
 `
@@ -629,6 +649,108 @@ for (const database of testDatabases()) {
         password,
       })
       expect(forged.status).toBe(403)
+    })
+
+    test('#6 login CSRF: another site cannot log a browser in on routes/web.ts, even without Sec-Fetch-Site', async () => {
+      await register()
+      // Old Safari, or a site on plain HTTP: no Sec-Fetch-Site, but a POST always has an Origin.
+      for (const origin of ['https://evil.example', 'null']) {
+        const victim = new Client(app.url, null)
+        victim.origin = origin
+        const forged = await victim.send('POST', '/web/login', {
+          email: 'asha@example.com',
+          password,
+        })
+        expect(forged.status, origin).toBe(403)
+        expect(forged.body).toEqual({ message: csrfMismatchMessage })
+        victim.origin = null
+        expect((await victim.send('GET', '/web/whoami')).body).toMatchObject({ email: null })
+      }
+      // A Referer from another site, with no Origin, is another site too.
+      const referred = new Client(app.url, null)
+      referred.referer = 'https://evil.example/form'
+      expect(
+        (await referred.send('POST', '/web/login', { email: 'asha@example.com', password })).status,
+      ).toBe(403)
+      // The app's own page in such a browser logs in.
+      const own = new Client(app.url, null)
+      own.origin = app.url
+      expect(
+        (await own.send('POST', '/web/login', { email: 'asha@example.com', password })).status,
+      ).toBe(200)
+    })
+
+    test('#7 the login limit holds when 20 tries come at the same time', async () => {
+      await register()
+      const tool = new Client(app.url, null)
+      const answers = await Promise.all(
+        Array.from({ length: 20 }, () =>
+          tool.send('POST', '/login', { email: 'asha@example.com', password: 'wrong' }),
+        ),
+      )
+      const statuses = answers.map((answer) => answer.status)
+      expect(statuses.filter((status) => status === 422)).toHaveLength(5)
+      expect(statuses.filter((status) => status === 429)).toHaveLength(15)
+      // The right password is refused too until the window ends.
+      expect(
+        (await tool.send('POST', '/login', { email: 'asha@example.com', password })).status,
+      ).toBe(429)
+    })
+
+    test('#8 trusted proxies: X-Forwarded-* count only from TRUSTED_PROXIES (none by default)', async () => {
+      const forwarded = {
+        'x-forwarded-for': '203.0.113.9',
+        'x-forwarded-proto': 'https',
+        'x-forwarded-host': 'shop.example.com',
+      }
+      const tool = new Client(app.url, null)
+      const direct = await tool.send('GET', '/client', undefined, forwarded)
+      expect(direct.status).toBe(200)
+      expect((direct.body as { ip: string }).ip).toMatch(/127\.0\.0\.1|::1/)
+      expect((direct.body as { path: string }).path).toBe(`${app.url}/api/client`)
+
+      for (const trusted of ['*', '127.0.0.1, ::1, ::ffff:127.0.0.1', 'loopback']) {
+        vi.stubEnv('TRUSTED_PROXIES', trusted)
+        const proxied = await startApp(join(appFolder, 'bootstrap/app.ts'), {
+          port: 0,
+          logs: false,
+        })
+        try {
+          const answer = await new Client(proxied.url, null).send(
+            'GET',
+            '/client',
+            undefined,
+            forwarded,
+          )
+          expect(answer.body, trusted).toEqual({
+            ip: '203.0.113.9',
+            path: 'https://shop.example.com/api/client',
+          })
+        } finally {
+          await proxied.close()
+          vi.stubEnv('TRUSTED_PROXIES', '')
+        }
+      }
+    })
+
+    test('low: listing and revoking tokens needs the session, or a token that can do everything', async () => {
+      const { browser } = await register()
+      const limited = (
+        await browser.send('POST', '/tokens', { name: 'phone', abilities: ['posts:read'] })
+      ).body as { token: string; id: number }
+      const full = (await browser.send('POST', '/tokens', { name: 'cli' })).body as {
+        token: string
+        id: number
+      }
+      const phone = new Client(app.url, null)
+      const asPhone = { authorization: `Bearer ${limited.token}` }
+      expect((await phone.send('GET', '/tokens', undefined, asPhone)).status).toBe(403)
+      expect((await phone.send('DELETE', `/tokens/${full.id}`, undefined, asPhone)).status).toBe(
+        403,
+      )
+      const asCli = { authorization: `Bearer ${full.token}` }
+      expect((await phone.send('GET', '/tokens', undefined, asCli)).status).toBe(200)
+      expect((await browser.send('GET', '/tokens')).body).toHaveLength(2)
     })
 
     test('API tokens: create, use, abilities, revoke, stored as SHA-256; Bearer skips CSRF', async () => {

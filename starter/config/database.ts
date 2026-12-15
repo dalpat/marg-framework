@@ -2,6 +2,7 @@ import { defineConfig } from 'marg/core'
 
 // The database. Switching is one line in .env: DB_CONNECTION=sqlite, pgsql, mysql or mariadb.
 // Give the server either as one DATABASE_URL (it wins when set) or as the DB_* parts.
+// TLS: DB_SSLMODE, or ?sslmode=require (verify-ca, verify-full) in DATABASE_URL.
 export default defineConfig((env) => ({
   /** The connection below that the app uses. */
   default: env.string('DB_CONNECTION', 'sqlite'),
@@ -22,6 +23,9 @@ export default defineConfig((env) => ({
       database: env.string('DB_DATABASE', 'marg'),
       username: env.string('DB_USERNAME', 'root'),
       password: env.string('DB_PASSWORD', ''),
+      // TLS: require, verify-ca or verify-full (with the CA file). Not set: none.
+      sslmode: env.string('DB_SSLMODE'),
+      sslrootcert: env.string('DB_SSLROOTCERT'),
     },
 
     mysql: {
@@ -32,6 +36,9 @@ export default defineConfig((env) => ({
       database: env.string('DB_DATABASE', 'marg'),
       username: env.string('DB_USERNAME', 'root'),
       password: env.string('DB_PASSWORD', ''),
+      // TLS: require, verify-ca or verify-full (with the CA file). Not set: none.
+      sslmode: env.string('DB_SSLMODE'),
+      sslrootcert: env.string('DB_SSLROOTCERT'),
     },
 
     mariadb: {
@@ -42,6 +49,9 @@ export default defineConfig((env) => ({
       database: env.string('DB_DATABASE', 'marg'),
       username: env.string('DB_USERNAME', 'root'),
       password: env.string('DB_PASSWORD', ''),
+      // TLS: require, verify-ca or verify-full (with the CA file). Not set: none.
+      sslmode: env.string('DB_SSLMODE'),
+      sslrootcert: env.string('DB_SSLROOTCERT'),
     },
   },
 }))

@@ -9,4 +9,11 @@ export default defineConfig((env) => ({
   url: env.string('APP_URL', `http://localhost:${env.string('PORT', '3000')}`),
   /** Signs the session cookies. `marg new` sets it; make a new one with `marg key:generate`. */
   key: env.string('APP_KEY'),
+  /** Dates are stored as this time zone's wall time, the same on every database. */
+  timezone: env.string('APP_TIMEZONE', 'UTC'),
+  /**
+   * The load balancers or proxies in front of the app, whose X-Forwarded-For/-Proto/-Host count
+   * (the client's IP, https). None by default. `*`: the proxy that connects to the app.
+   */
+  trustedProxies: env.list('TRUSTED_PROXIES', []),
 }))

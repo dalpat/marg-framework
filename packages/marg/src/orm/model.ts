@@ -3,7 +3,7 @@ import type { DatabaseTables } from '../db/manager.js'
 import { ModelError, ModelNotFoundException } from './errors.js'
 import type { FactoryFor } from './factory.js'
 import { callRelation, modelMeta, runningRelationName, setModelBase } from './model-meta.js'
-import { runtime, stateOf } from './model-state.js'
+import { runtime, snapshot, stateOf } from './model-state.js'
 import type { Paginator } from './paginator.js'
 import { type KeyOf, ModelQuery, type Operator, type Query, type Scopes } from './query.js'
 import {
@@ -114,15 +114,22 @@ class ModelBase<T extends TableName, Policy = never> {
           : db.insertInto(info.table).values(row)
       let saved: Record<string, unknown> | undefined
       if (info.family === 'mysql') {
+        // MySQL has no RETURNING: read the row back by its id (a table with no id: as written).
         const result = await insert.executeTakeFirst()
         const id = row.id ?? (result.insertId === undefined ? undefined : Number(result.insertId))
-        saved = await db.selectFrom(info.table).selectAll().where('id', '=', id).executeTakeFirst()
+        if (info.byName.has('id') && id !== undefined && id !== 0) {
+          saved = await db
+            .selectFrom(info.table)
+            .selectAll()
+            .where('id', '=', id)
+            .executeTakeFirst()
+        }
       } else {
         saved = await insert.returningAll().executeTakeFirst()
       }
       if (saved !== undefined) Object.assign(this, rowToAttributes(info, saved))
       state.exists = true
-      state.original = { ...ownFields(this) }
+      state.original = snapshot(ownFields(this))
       return this
     }
 
@@ -137,7 +144,7 @@ class ModelBase<T extends TableName, Policy = never> {
       .set(attributesToRow(info, changed, model.name))
       .where('id', '=', this.keyForSave())
       .execute()
-    state.original = { ...ownFields(this) }
+    state.original = snapshot(ownFields(this))
     return this
   }
 
@@ -167,7 +174,7 @@ class ModelBase<T extends TableName, Policy = never> {
     if (row === undefined) throw new ModelNotFoundException(model.name, [this.keyForSave()])
     const state = stateOf(this)
     Object.assign(this, rowToAttributes(info, row))
-    state.original = { ...ownFields(this) }
+    state.original = snapshot(ownFields(this))
     const loaded = [...state.relations.keys()]
     if (loaded.length > 0) await runtime.loadRelations?.([this], loaded)
     return this

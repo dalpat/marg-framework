@@ -34,6 +34,8 @@ test('Config reads every config file, with values from .env', () => {
     debug: true,
     port: 3000,
     url: 'http://localhost:3000',
+    timezone: 'UTC',
+    trustedProxies: [],
   })
   expect(Config.services).toEqual({
     stripe: { key: 'sk_test_fixture', timeoutSeconds: 2.5, webhookSecret: undefined },
@@ -131,6 +133,28 @@ test('APP_URL: the default follows PORT; a value that is not an http(s) URL stop
   }
 })
 
+test('APP_TIMEZONE (default UTC) and TRUSTED_PROXIES (default none) are checked at start-up', async () => {
+  expect(Config.app.timezone).toBe('UTC')
+  expect(Config.app.trustedProxies).toEqual([])
+  vi.stubEnv('APP_TIMEZONE', 'Mars/Olympus')
+  await expect(startApp(fixtureApp, quietly)).rejects.toThrow(
+    "app.timezone (APP_TIMEZONE) is 'Mars/Olympus', which is not a time zone. Use a name like UTC, Europe/Berlin or Asia/Kolkata (config/app.ts)",
+  )
+  vi.stubEnv('APP_TIMEZONE', 'Europe/Berlin')
+  vi.stubEnv('TRUSTED_PROXIES', '10.0.0.0/8, not-an-ip')
+  await expect(startApp(fixtureApp, quietly)).rejects.toThrow(
+    /app\.trustedProxies \(TRUSTED_PROXIES\) is "10\.0\.0\.0\/8, not-an-ip": .*Use IP addresses or ranges/,
+  )
+  vi.stubEnv('TRUSTED_PROXIES', '10.0.0.0/8, loopback')
+  const started = await startApp(fixtureApp, quietly)
+  try {
+    expect(Config.app.timezone).toBe('Europe/Berlin')
+    expect(Config.app.trustedProxies).toEqual(['10.0.0.0/8', 'loopback'])
+  } finally {
+    await started.close()
+  }
+})
+
 test('the app listens on PORT from the config; the port start option overrides it', async () => {
   const port = await freePort()
   vi.stubEnv('PORT', String(port))
@@ -160,6 +184,8 @@ test("without config/app.ts, Marg's defaults apply", async () => {
       debug: false,
       port: 3000,
       url: 'http://localhost:3000',
+      timezone: 'UTC',
+      trustedProxies: [],
     })
   } finally {
     await defaults.close()

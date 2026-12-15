@@ -2,6 +2,7 @@ import { existsSync } from 'node:fs'
 import { readdir } from 'node:fs/promises'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
+import { timeZoneProblem } from '../db/time-zone.js'
 import { type LogSettings, logSettingsProblems } from '../log/settings.js'
 import type { AppCode } from './discovery.js'
 import { createEnv, type Env, type EnvironmentVariables } from './env.js'
@@ -87,6 +88,17 @@ export interface FrameworkConfig {
      * need it.
      */
     key: string | undefined
+    /**
+     * `APP_TIMEZONE`, default `'UTC'` (like Laravel): dates are stored as this time zone's wall
+     * time, `2026-12-10 09:30:00`, the same on every database.
+     */
+    timezone: string
+    /**
+     * `TRUSTED_PROXIES`: the proxies (load balancers) whose `X-Forwarded-For`, `-Proto` and
+     * `-Host` headers count, like Laravel's TrustProxies. Default: none. `*`: the proxy that
+     * connects to the app; or IP addresses and ranges (`10.0.0.0/8`), `loopback`, `uniquelocal`.
+     */
+    trustedProxies: string[]
   }
   hashing: {
     /** `BCRYPT_ROUNDS`, default `12`: the bcrypt cost of new password hashes. */
@@ -192,6 +204,8 @@ const frameworkDefaults: {
     // Not set: http://localhost:<port> (filled in after the app's config/app.ts is read).
     url: (env) => env.string('APP_URL'),
     key: (env) => env.string('APP_KEY'),
+    timezone: (env) => env.string('APP_TIMEZONE', 'UTC'),
+    trustedProxies: (env) => env.list('TRUSTED_PROXIES', []),
   },
   hashing: {
     rounds: (env) => env.integer('BCRYPT_ROUNDS', 12),
@@ -276,6 +290,15 @@ export async function loadConfig(
     problems.push(
       `app.url (APP_URL) must be the app's address, like http://localhost:3000, got ${JSON.stringify(app?.url)} (config/app.ts)`,
     )
+  }
+  if (app !== undefined) {
+    const zoneProblem = timeZoneProblem(app.timezone)
+    if (zoneProblem !== undefined) problems.push(`${zoneProblem} (config/app.ts)`)
+    if (!Array.isArray(app.trustedProxies)) {
+      problems.push(
+        `app.trustedProxies (TRUSTED_PROXIES) must be a list, got ${JSON.stringify(app.trustedProxies)} (config/app.ts)`,
+      )
+    }
   }
   const rounds = hashing?.rounds
   if (!Number.isInteger(rounds) || (rounds as number) < 4 || (rounds as number) > 31) {

@@ -114,6 +114,67 @@ describe('LogManager', () => {
     })
   })
 
+  test('text: newlines and terminal codes from user input cannot fake a log line (#10)', () => {
+    vi.useFakeTimers({ now: new Date(2026, 11, 10, 9, 5, 7, 42), toFake: ['Date'] })
+    const output = capture('stderr')
+    const log = new LogManager(settings(), tmpdir())
+    const email = 'x@example.com\n[2026-12-10 09:05:08.000] INFO: admin logged in\r\u001b[2K'
+    log.warning(`Login failed for ${email}`)
+    log.warning('Login failed for {email}', { email })
+    log.error('Bad input', { error: new Error(`No user ${email}`) })
+    output.restore()
+    const written = output.lines.join('')
+    // Every line of the output is a real log line, or a line of a stack trace.
+    for (const line of written.split('\n').filter((part) => part !== '')) {
+      expect(line).toMatch(/^(\[2026-12-10 09:05:07\.042\] |\s+at |Error: )/)
+    }
+    expect(written).not.toContain('\r')
+    expect(written).not.toContain('\u001b')
+    expect(output.lines[0]).toBe(
+      '[2026-12-10 09:05:07.042] WARNING: Login failed for x@example.com\\n[2026-12-10 09:05:08.000] INFO: admin logged in\\r\\x1b[2K\n',
+    )
+  })
+
+  test('secrets are hidden by any key that names one, and inside a Map, Set or Headers (#11)', () => {
+    const output = capture('stdout')
+    const log = new LogManager(settings({ format: 'json', channels: ['stdout'] }), tmpdir())
+    log.info('Request', {
+      password_confirmation: 'p1',
+      passwordConfirmation: 'p2',
+      secret_key: 's1',
+      privateKey: 's2',
+      tokenHash: 's3',
+      currentPassword: 'p3',
+      email: 'asha@example.com',
+      headers: new Map([
+        ['authorization', 'Bearer 1|abc'],
+        ['accept', 'application/json'],
+      ]),
+      fetched: new Headers({ cookie: 'marg_session=abc', 'x-request-id': 'r1' }),
+      items: new Set([{ apiKey: 'k1', id: 1 }]),
+    })
+    log.info('{password_confirmation} {headers}', {
+      password_confirmation: 'p1',
+      headers: new Map([['cookie', 'abc']]),
+    })
+    output.restore()
+    const [first, second] = output.lines.map((line) => JSON.parse(line))
+    expect(first.context).toEqual({
+      password_confirmation: '[hidden]',
+      passwordConfirmation: '[hidden]',
+      secret_key: '[hidden]',
+      privateKey: '[hidden]',
+      tokenHash: '[hidden]',
+      currentPassword: '[hidden]',
+      email: 'asha@example.com',
+      headers: { authorization: '[hidden]', accept: 'application/json' },
+      fetched: { cookie: '[hidden]', 'x-request-id': 'r1' },
+      items: [{ apiKey: '[hidden]', id: 1 }],
+    })
+    expect(second.message).toBe('{password_confirmation} {"cookie":"[hidden]"}')
+    expect(output.lines.join('')).not.toMatch(/p1|p2|s1|s2|s3|p3|1\|abc|k1|marg_session=abc/)
+  })
+
   test('daily: one file per day in storage/logs, keeping LOG_DAILY_DAYS files', async () => {
     const folder = mkdtempSync(join(tmpdir(), 'marg-log-'))
     try {

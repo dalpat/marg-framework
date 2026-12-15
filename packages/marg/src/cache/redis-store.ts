@@ -27,14 +27,6 @@ interface RedisClient {
 
 type CreateClient = (options: Record<string, unknown>) => RedisClient
 
-/** Takes a lock (or extends it when this owner holds it), in one step. */
-const acquireScript = `
-if redis.call('get', KEYS[1]) == ARGV[1] then
-  return redis.call('pexpire', KEYS[1], ARGV[2])
-end
-if redis.call('set', KEYS[1], ARGV[1], 'NX', 'PX', ARGV[2]) then return 1 end
-return 0`
-
 /** Frees a lock only when this owner holds it, in one step. */
 const releaseScript = `
 if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('del', KEYS[1]) end
@@ -171,16 +163,10 @@ export class RedisStore implements CacheStore {
   }
 
   async acquireLock(name: string, owner: string, seconds: number) {
+    // Only when free, like Laravel's RedisLock (`SET NX`): never again for the same owner.
     const milliseconds = String(Math.max(1, Math.round(seconds * 1000)))
-    const result = await this.command(
-      'EVAL',
-      acquireScript,
-      '1',
-      this.lockKey(name),
-      owner,
-      milliseconds,
-    )
-    return Number(result) === 1
+    const result = await this.command('SET', this.lockKey(name), owner, 'NX', 'PX', milliseconds)
+    return result === 'OK'
   }
 
   async releaseLock(name: string, owner: string) {

@@ -11,7 +11,8 @@ Login is built in, the Laravel Sanctum way. One login for every client.
 
 - `/api` uses cookies only for requests from your own site: `APP_URL`, localhost on `PORT`, or
   `STATEFUL_DOMAINS`. Everything else is stateless: cookies are ignored, no CSRF needed.
-- `routes/web.ts` always uses cookies + CSRF.
+- `routes/web.ts` always uses cookies + CSRF. Another site can't log a browser in there: a login
+  whose `Origin` (or `Referer`, or `Sec-Fetch-Site`) is another site needs the CSRF token.
 
 ## The endpoints (your code)
 
@@ -27,7 +28,9 @@ Login is built in, the Laravel Sanctum way. One login for every client.
 | `GET`/`POST /api/tokens`    | list / make API tokens                            |
 | `DELETE /api/tokens/:token` | revoke a token                                    |
 
-Login allows 5 tries a minute per email + IP. A wrong password is a 422.
+Login allows 5 tries a minute per email + IP (`RateLimiter.attempt`: counted before the password
+is checked, so tries sent at the same time can't slip through). A wrong password is a 422.
+Listing and revoking tokens needs the session or a token that can do everything (`*`).
 
 ## From an API tool
 

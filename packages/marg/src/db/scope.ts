@@ -16,6 +16,8 @@ export interface ConnectionScope {
   readonly inTransaction: boolean
   /** Tables may change while the scope runs (a migration): read the columns again each time. */
   readonly tablesMayChange: boolean
+  /** Inside a savepoint: its own key, so savepoints made in it take turns among themselves. */
+  readonly level?: object
 }
 
 const scopes = new AsyncLocalStorage<ConnectionScope>()

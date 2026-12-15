@@ -1,5 +1,6 @@
 import { isAbsolute, relative, resolve } from 'node:path'
 import { DatabaseConfigError } from './errors.js'
+import { timeZoneProblem } from './time-zone.js'
 
 /** The databases Marg supports. Set one with `DB_CONNECTION` in `.env`. */
 export type DatabaseDriver = 'sqlite' | 'pgsql' | 'mysql' | 'mariadb'
@@ -29,6 +30,24 @@ export interface ConnectionConfig {
   readonly password?: string | undefined
   /** SQLite only: check foreign keys (`DB_FOREIGN_KEYS`, default true). */
   readonly foreignKeys?: boolean | undefined
+  /**
+   * TLS to the server (`DB_SSLMODE`, or `?sslmode=` in `DATABASE_URL`): `disable`, `require`
+   * (encrypted), `verify-ca` (and the certificate is checked) or `verify-full` (and the host name
+   * too). Not set: no TLS.
+   */
+  readonly sslmode?: string | undefined
+  /** The CA certificate file for `verify-ca` / `verify-full` (`DB_SSLROOTCERT`, `?sslrootcert=`). */
+  readonly sslrootcert?: string | undefined
+}
+
+/** How Marg connects with TLS. */
+export type SslMode = 'disable' | 'require' | 'verify-ca' | 'verify-full'
+
+/** TLS settings of a server connection. */
+export interface SslSettings {
+  readonly mode: SslMode
+  /** The absolute path of the CA certificate file, when given. */
+  readonly rootCert?: string
 }
 
 /** `Config.database`: the connection to use and every connection the app knows. */
@@ -43,6 +62,11 @@ interface SettingsBase {
   readonly connection: string
   /** The values came from `DATABASE_URL`, so messages point there. */
   readonly fromUrl: boolean
+  /**
+   * The app's time zone (`APP_TIMEZONE`, default `UTC`): dates are stored as its wall time, the
+   * same on every database, like Laravel. Not set: UTC.
+   */
+  readonly timezone?: string | undefined
 }
 
 export interface SqliteSettings extends SettingsBase {
@@ -61,6 +85,8 @@ export interface ServerSettings extends SettingsBase {
   readonly database: string
   readonly username: string
   readonly password: string
+  /** TLS; not set: none. */
+  readonly ssl?: SslSettings
 }
 
 /** Everything Marg needs to connect: checked, with the URL parsed and paths made absolute. */
@@ -88,7 +114,12 @@ export function driverTitle(driver: DatabaseDriver) {
  * paths are relative to `appFolder`. `DATABASE_URL`, when set, wins over the `DB_*` parts (like
  * Laravel's `url` option); its scheme also decides the driver.
  */
-export function readConnectionSettings(database: unknown, appFolder: string): ConnectionSettings {
+export function readConnectionSettings(
+  database: unknown,
+  appFolder: string,
+  /** `Config.app.timezone` (`APP_TIMEZONE`). Default: UTC. */
+  timezone?: string,
+): ConnectionSettings {
   if (database === undefined) {
     throw new DatabaseConfigError([
       'The app has no config/database.ts. Add it (a new app has one), and list it in ' +
@@ -105,7 +136,11 @@ export function readConnectionSettings(database: unknown, appFolder: string): Co
         `Use one of: ${known}`,
     ])
   }
-  return connectionSettings(name, connections[name] as ConnectionConfig, appFolder)
+  const settings = connectionSettings(name, connections[name] as ConnectionConfig, appFolder)
+  if (timezone === undefined) return settings
+  const problem = timeZoneProblem(timezone)
+  if (problem !== undefined) throw new DatabaseConfigError([problem])
+  return { ...settings, timezone }
 }
 
 function connectionSettings(
@@ -148,6 +183,13 @@ function connectionSettings(
         : 'DB_DATABASE is not set: give the database name',
     )
   }
+  const ssl = sslSettings(
+    url?.sslmode ?? emptyToUndefined(config.sslmode),
+    url?.sslrootcert ?? emptyToUndefined(config.sslrootcert),
+    appFolder,
+    fromUrl && url?.sslmode !== undefined,
+    problems,
+  )
   if (problems.length > 0) throw new DatabaseConfigError(problems)
   return {
     connection,
@@ -158,7 +200,61 @@ function connectionSettings(
     database: databaseName as string,
     username: url?.username ?? config.username ?? 'root',
     password: url?.password ?? config.password ?? '',
+    ...(ssl === undefined ? {} : { ssl }),
   }
+}
+
+function emptyToUndefined(value: string | undefined) {
+  return value === undefined || value.trim() === '' ? undefined : value.trim()
+}
+
+/** libpq's names, and MySQL's (`ssl-mode=REQUIRED`), for what Marg can do. */
+const sslModeNames: Readonly<Record<string, SslMode | 'prefer'>> = {
+  disable: 'disable',
+  disabled: 'disable',
+  allow: 'prefer',
+  prefer: 'prefer',
+  preferred: 'prefer',
+  require: 'require',
+  required: 'require',
+  'verify-ca': 'verify-ca',
+  'verify-full': 'verify-full',
+  'verify-identity': 'verify-full',
+}
+
+/** The TLS settings from `sslmode` / `sslrootcert`; a clear problem for a mode Marg can't keep. */
+function sslSettings(
+  sslmode: string | undefined,
+  sslrootcert: string | undefined,
+  appFolder: string,
+  fromUrl: boolean,
+  problems: string[],
+): SslSettings | undefined {
+  const where = fromUrl ? 'DATABASE_URL' : 'DB_SSLMODE'
+  if (sslmode === undefined) {
+    if (sslrootcert !== undefined) {
+      problems.push(
+        `sslrootcert is set, but sslmode is not: add sslmode=verify-full (or verify-ca) to ${where}`,
+      )
+    }
+    return undefined
+  }
+  const mode = sslModeNames[sslmode.toLowerCase().replace(/_/g, '-')]
+  if (mode === undefined) {
+    problems.push(
+      `${where}: sslmode '${sslmode}' is not known. Use disable, require, verify-ca or verify-full`,
+    )
+    return undefined
+  }
+  if (mode === 'prefer') {
+    problems.push(
+      `${where}: sslmode '${sslmode}' can't be used: Node's database drivers can't fall back from ` +
+        'TLS to no TLS. Use require, verify-ca or verify-full (or disable for no TLS)',
+    )
+    return undefined
+  }
+  if (mode === 'disable') return { mode }
+  return sslrootcert === undefined ? { mode } : { mode, rootCert: resolve(appFolder, sslrootcert) }
 }
 
 interface ParsedUrl {
@@ -168,6 +264,15 @@ interface ParsedUrl {
   database?: string
   username?: string
   password?: string
+  sslmode?: string
+  sslrootcert?: string
+}
+
+/** The `DATABASE_URL` query parameters Marg reads (`ssl-mode` is MySQL's name for `sslmode`). */
+const urlParameters: Readonly<Record<string, 'sslmode' | 'sslrootcert'>> = {
+  sslmode: 'sslmode',
+  'ssl-mode': 'sslmode',
+  sslrootcert: 'sslrootcert',
 }
 
 /**
@@ -204,6 +309,17 @@ export function parseUrl(url: string): ParsedUrl | { problem: string } {
   if (database !== '') result.database = database
   if (parsed.username !== '') result.username = decodeURIComponent(parsed.username)
   if (parsed.password !== '') result.password = decodeURIComponent(parsed.password)
+  // Like Laravel, the query string holds connection options. One Marg does not know is an error:
+  // ignoring it could mean ignoring `?ssl=…`, and sending the password without TLS.
+  for (const [name, value] of parsed.searchParams) {
+    const option = urlParameters[name.toLowerCase()]
+    if (option === undefined) {
+      return {
+        problem: `DATABASE_URL has '?${name}=…', which Marg does not read. It reads: sslmode, sslrootcert.`,
+      }
+    }
+    result[option] = value
+  }
   return result
 }
 

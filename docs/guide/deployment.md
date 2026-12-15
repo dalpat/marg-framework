@@ -30,17 +30,20 @@ marg start                    # listens on PORT
 
 ## Environment
 
-| Variable           | What                                                                      |
-| ------------------ | ------------------------------------------------------------------------- |
-| `APP_ENV`          | `production`                                                              |
-| `APP_KEY`          | signs the cookies. Required. Keep it secret. `marg key:generate --show`   |
-| `APP_URL`          | your site, like `https://example.com` (cookies for `/api` only from here) |
-| `PORT`             | default 3000                                                              |
-| `STATEFUL_DOMAINS` | more sites whose `/api` requests use cookies (comma list)                 |
-| `DB_CONNECTION`    | `sqlite`, `pgsql`, `mysql`, `mariadb`                                     |
-| `DATABASE_URL`     | or `DB_HOST`, `DB_PORT`, `DB_DATABASE`, `DB_USERNAME`, `DB_PASSWORD`      |
-| `CACHE_STORE`      | `database` (default) or `redis` (`REDIS_URL`)                             |
-| `LOG_FORMAT`       | `json` is handy for log services                                          |
+| Variable           | What                                                                        |
+| ------------------ | --------------------------------------------------------------------------- |
+| `APP_ENV`          | `production`                                                                |
+| `APP_KEY`          | signs the cookies. Required. Keep it secret. `marg key:generate --show`     |
+| `APP_URL`          | your site, like `https://example.com` (cookies for `/api` only from here)   |
+| `PORT`             | default 3000                                                                |
+| `APP_TIMEZONE`     | default `UTC`: dates are stored as this time zone's wall time               |
+| `TRUSTED_PROXIES`  | your load balancer (see [Behind a proxy](#behind-a-proxy)); default none    |
+| `STATEFUL_DOMAINS` | more sites whose `/api` requests use cookies (comma list)                   |
+| `DB_CONNECTION`    | `sqlite`, `pgsql`, `mysql`, `mariadb`                                       |
+| `DATABASE_URL`     | or `DB_HOST`, `DB_PORT`, `DB_DATABASE`, `DB_USERNAME`, `DB_PASSWORD`        |
+| `DB_SSLMODE`       | TLS to the database: `require`, `verify-ca`, `verify-full` (or `?sslmode=`) |
+| `CACHE_STORE`      | `database` (default) or `redis` (`REDIS_URL`)                               |
+| `LOG_FORMAT`       | `json` is handy for log services                                            |
 
 - Real environment variables win over `.env`.
 - Changing `APP_KEY` logs everyone out.
@@ -61,11 +64,29 @@ Seeding in production needs `@faker-js/faker` (a dev dependency) if your seeders
 
 ## Behind a proxy
 
-Marg 0.1 has **no trust-proxy setting yet**. Behind a load balancer or reverse proxy (nginx,
-Caddy, a PaaS router):
+Behind a load balancer or reverse proxy (nginx, Caddy, a PaaS router), tell Marg which proxies to
+trust, like Laravel's `TrustProxies`:
 
-- `request.ip` (and `this.ip()`) is the proxy's address. The login limit (5 a minute per
-  email + IP) is then shared by everyone using that email.
-- Page links in paginated answers use the request's `Host` and `http://`.
+```bash
+TRUSTED_PROXIES=*                  # the proxy that connects to the app
+TRUSTED_PROXIES=10.0.0.0/8,loopback # or these addresses and ranges
+```
 
-Terminate HTTPS at the proxy and pass the `Host` header through. A setting for this is planned.
+Then `request.ip()` is the client's address (from `X-Forwarded-For`), and links use the
+`X-Forwarded-Proto` and `X-Forwarded-Host` the proxy sends. **Nothing is trusted by default**: a
+client can't pick its own IP by sending the header itself. Without the setting, behind a proxy,
+`request.ip()` is the proxy's address (the login limit is shared by everyone) and links start
+with `http://`.
+
+## Database over TLS
+
+Add `sslmode` to `DATABASE_URL`, or set `DB_SSLMODE`:
+
+```bash
+DATABASE_URL=postgres://user:password@db.example.com:5432/my_app?sslmode=verify-full
+DB_SSLROOTCERT=certs/ca.pem    # or &sslrootcert=… ; the CA, for verify-ca and verify-full
+```
+
+`require` encrypts; `verify-ca` also checks the certificate; `verify-full` also the host name.
+`prefer` and `allow` are an error (Node's drivers can't fall back), and so is any other
+`DATABASE_URL` parameter: Marg never ignores one silently.

@@ -2,7 +2,7 @@ import { sql } from 'kysely'
 import type { ColumnKind } from './blueprint.js'
 import { migrationsTable } from './migrator.js'
 import type { AnyKysely } from './schema.js'
-import type { SqlFamily } from './settings.js'
+import type { DatabaseDriver, SqlFamily } from './settings.js'
 
 /**
  * What a column's value turns into in a model (a "cast"). Marg knows it from the column type the
@@ -42,6 +42,11 @@ export interface ColumnInfo {
   readonly cast: ColumnCast | undefined
   /** Digits after the point of a decimal, when the database says (SQLite: `numeric(8, 2)`). */
   readonly scale?: number | undefined
+  /**
+   * A JSON column the driver gives as text: MariaDB's `json` is `longtext` with a
+   * `json_valid()` check (SQLite's JSON is text too; it is parsed by its family).
+   */
+  readonly jsonText?: boolean | undefined
 }
 
 /** Every table of the database and its columns, in order. The `migrations` table is left out. */
@@ -53,7 +58,11 @@ export type TableColumns = Map<string, ColumnInfo[]>
  * same cast here as `kindCast` gives it in `database/types.ts`, so types and values agree.
  * @internal
  */
-export async function readColumns(db: AnyKysely, family: SqlFamily): Promise<TableColumns> {
+export async function readColumns(
+  db: AnyKysely,
+  family: SqlFamily,
+  driver?: DatabaseDriver,
+): Promise<TableColumns> {
   const query =
     family === 'sqlite'
       ? sql<ColumnRow>`select m.name as table_name, p.name as column_name, p.type as data_type, p.type as column_type
@@ -67,13 +76,13 @@ export async function readColumns(db: AnyKysely, family: SqlFamily): Promise<Tab
             from information_schema.columns where table_schema = database()
             order by table_name, ordinal_position`
   const { rows } = await query.execute(db)
+  const jsonColumns = driver === 'mariadb' ? await mariadbJsonColumns(db) : new Set<string>()
   const tables: TableColumns = new Map()
   for (const row of rows) {
-    // MySQL may name the fields in capitals, whatever the alias says.
-    const record = row as unknown as Record<string, unknown>
-    const field = (name: string) => String(record[name] ?? record[name.toUpperCase()] ?? '')
+    const field = fieldReader(row)
     const table = field('table_name')
     if (table === migrationsTable) continue
+    const name = field('column_name')
     const dataType = field('data_type').toLowerCase()
     const columnType = field('column_type').toLowerCase()
     let columns = tables.get(table)
@@ -81,15 +90,42 @@ export async function readColumns(db: AnyKysely, family: SqlFamily): Promise<Tab
       columns = []
       tables.set(table, columns)
     }
-    const cast = columnCast(dataType, columnType, family)
+    const jsonText = dataType === 'longtext' && jsonColumns.has(`${table}.${name}`)
+    const cast = jsonText ? 'json' : columnCast(dataType, columnType, family)
     columns.push({
-      name: field('column_name'),
+      name,
       type: columnType,
       cast,
       scale: cast === 'decimal' ? decimalScale(columnType) : undefined,
+      ...(jsonText ? { jsonText } : {}),
     })
   }
   return tables
+}
+
+/** MySQL may name the fields in capitals, whatever the alias says. */
+function fieldReader(row: unknown) {
+  const record = row as Record<string, unknown>
+  return (name: string) => String(record[name] ?? record[name.toUpperCase()] ?? '')
+}
+
+/**
+ * MariaDB's JSON columns, as `table.column`: MariaDB makes `json` a `longtext` with the check
+ * `json_valid(\`column\`)`, and reports the column as `longtext`.
+ */
+async function mariadbJsonColumns(db: AnyKysely): Promise<Set<string>> {
+  const { rows } = await sql<{
+    table_name: string
+    check_clause: string
+  }>`select table_name as table_name, check_clause as check_clause
+      from information_schema.check_constraints where constraint_schema = database()`.execute(db)
+  const columns = new Set<string>()
+  for (const row of rows) {
+    const field = fieldReader(row)
+    const match = /^\s*json_valid\(\s*`?([^`()]+?)`?\s*\)\s*$/i.exec(field('check_clause'))
+    if (match?.[1] !== undefined) columns.add(`${field('table_name')}.${match[1]}`)
+  }
+  return columns
 }
 
 interface ColumnRow {

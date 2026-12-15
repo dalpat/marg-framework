@@ -35,7 +35,13 @@ interface StoreUnderTest {
   readonly name: string
   /** Fake time works (the store reads the clock in JS, not on a server). */
   readonly fakeTime: boolean
-  open(): Promise<{ first: CacheStore; second: CacheStore; close(): Promise<void> }>
+  open(): Promise<{
+    first: CacheStore
+    second: CacheStore
+    /** Database stores: runs `work` in a transaction of the first connection. */
+    transaction?: <Result>(work: () => Promise<Result>) => Promise<Result>
+    close(): Promise<void>
+  }>
 }
 
 function storesUnderTest(): StoreUnderTest[] {
@@ -100,11 +106,11 @@ async function openDatabaseStores(driver: string, url: string) {
   const one = await openDatabase(settings, import.meta.dirname)
   const two = await openDatabase(settings, import.meta.dirname)
   await migrator(one, settings, { create_cache_tables: createCacheTables }).migrate()
-  const store = (db: AnyKysely) =>
-    new DatabaseStore(DatabaseManager.using(settings, db), { pruneEvery: 0 })
+  const firstManager = DatabaseManager.using(settings, one)
   return {
-    first: store(one),
-    second: store(two),
+    first: new DatabaseStore(firstManager, { pruneEvery: 0 }),
+    second: new DatabaseStore(DatabaseManager.using(settings, two), { pruneEvery: 0 }),
+    transaction: <Result>(work: () => Promise<Result>) => firstManager.transaction(work),
     async close() {
       await one.destroy()
       await two.destroy()
@@ -333,6 +339,71 @@ for (const storeUnderTest of storesUnderTest()) {
       await later(shortSeconds)
       expect(await other.lock('nightly', '10 seconds').acquire()).toBe(true)
       expect(() => cache.lock('x', 0)).toThrow('A lock needs a lifetime of more than 0 seconds')
+    })
+
+    test('a lock is held once, even by the same Lock object; restoreLock never shortens it (#9)', async () => {
+      useFakeTime()
+      const lock = cache.lock('shared', '10 seconds')
+      expect(await lock.acquire()).toBe(true)
+      expect(await lock.acquire()).toBe(false)
+      expect(await lock.run(() => 'twice')).toBe(false)
+      // The owner elsewhere may free it, but not take it again (that would shorten it to 1 s).
+      expect(await cache.restoreLock('shared', lock.owner).acquire()).toBe(false)
+      await later(storeUnderTest.fakeTime ? 2 : 1.2)
+      expect(await lock.isOwned()).toBe(true)
+      expect(await other.lock('shared', '10 seconds').acquire()).toBe(false)
+      expect(await lock.release()).toBe(true)
+
+      // A Lock shared by two requests (one object, one owner): one runs, the other is refused.
+      const shared = cache.lock('report', '10 seconds')
+      let running = 0
+      let most = 0
+      const work = async () => {
+        running += 1
+        most = Math.max(most, running)
+        await sleep(50)
+        running -= 1
+        return 'ran'
+      }
+      const results = await Promise.all([shared.run(work), shared.run(work), shared.run(work)])
+      expect(results.filter((result) => result === 'ran')).toHaveLength(1)
+      expect(most).toBe(1)
+    })
+
+    test('increment inside a transaction counts what other connections did (#14)', async () => {
+      // SQLite allows one writer at a time across connections, so this runs on servers only.
+      if (opened.transaction === undefined || storeUnderTest.name.includes('sqlite')) return
+      await cache.put('hits', 1, '1 hour')
+      const result = await opened.transaction(async () => {
+        expect(await cache.get('hits')).toBe(1) // the transaction now reads from its snapshot
+        expect(await other.increment('hits')).toBe(2) // another connection, outside it
+        return cache.increment('hits')
+      })
+      expect(result).toBe(3)
+      expect(await other.get('hits')).toBe(3)
+    })
+
+    test('RateLimiter.attempt counts and checks in one step: of 20 at once, 5 run (#7)', async () => {
+      const limiter = new RateLimiterManager(cache)
+      const key = 'login:race@example.com|127.0.0.1'
+      let ran = 0
+      const results = await Promise.all(
+        Array.from({ length: 20 }, () =>
+          limiter.attempt(key, 5, async () => {
+            ran += 1
+            await sleep(20)
+            return 'checked'
+          }),
+        ),
+      )
+      expect(ran).toBe(5)
+      expect(results.filter((result) => result === 'checked')).toHaveLength(5)
+      expect(results.filter((result) => result === false)).toHaveLength(15)
+      expect(await limiter.tooManyAttempts(key, 5)).toBe(true)
+      // A callback with no result gives true, like Laravel's.
+      await limiter.clear(key)
+      expect(await limiter.attempt(key, 5, () => undefined)).toBe(true)
+      expect(await limiter.attempts(key)).toBe(1)
     })
 
     test('prune deletes expired items and locks (database); RateLimiter counts in the store', async () => {

@@ -390,13 +390,15 @@ export async function login(user: object, remember: boolean) {
     loginForThisRequest(state, user)
     return
   }
-  // Like the CSRF check, for a browser with no cookie yet: another site may not log it in.
+  // Like the CSRF check, for a browser with no cookie yet: another site may not log it in (login
+  // CSRF). Sec-Fetch-Site says so in new browsers; Origin (or Referer) in every browser, also on
+  // plain HTTP and in older Safari, which send no Sec-Fetch-Site.
   const site = header(state.request, 'sec-fetch-site')
-  if (
-    !safeMethods.has(state.request.method) &&
-    (site === 'cross-site' || site === 'same-site') &&
-    !passesCsrf(state, sessions)
-  ) {
+  const fromOtherSite =
+    site === 'cross-site' ||
+    site === 'same-site' ||
+    state.runtime.ownSites.comesFrom(state.request) === 'other'
+  if (!safeMethods.has(state.request.method) && fromOtherSite && !passesCsrf(state, sessions)) {
     tokenMismatch(state)
   }
   await startUserSession(state, sessions, user)

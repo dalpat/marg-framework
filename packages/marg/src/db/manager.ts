@@ -4,7 +4,7 @@ import type { TableColumns } from './columns.js'
 import type { OpenOptions } from './connect.js'
 import { DatabaseConfigError } from './errors.js'
 import type { AnyKysely } from './schema.js'
-import { currentScope, runInScope } from './scope.js'
+import { type ConnectionScope, currentScope, runInScope } from './scope.js'
 import { type ConnectionSettings, type SqlFamily, sqlFamily } from './settings.js'
 
 /**
@@ -43,12 +43,21 @@ export interface TransactionOptions {
 export class DatabaseManager {
   private db: Kysely<DatabaseTables> | undefined
   private closing: Promise<void> | undefined
+  /** The columns being read outside a transaction (shared by everyone who asks meanwhile). */
   private columns: Promise<TableColumns> | undefined
+  /** The columns, once read. */
+  private columnsRead: TableColumns | undefined
   private replayedColumns: (() => TableColumns) | undefined
   /** `marg/testing`: the test's transaction. Every query goes to it, and it is never committed. */
   private testTransaction: ControlledTransaction<DatabaseTables> | undefined
   /** Gives each savepoint its own name. */
   private savepoints = 0
+  /**
+   * Savepoints that share a connection and a level take turns (keyed by the transaction, or by
+   * the savepoint they are inside), so `Promise.all([DB.transaction(a), DB.transaction(b)])` never
+   * mixes them up.
+   */
+  private readonly savepointTurns = new WeakMap<object, Promise<void>>()
 
   /** @internal Use `DatabaseManager.connect()`. */
   constructor(
@@ -128,13 +137,13 @@ export class DatabaseManager {
   ): Promise<Result> {
     const root = this.root()
     const scope = currentScope(root)
-    if (scope?.inTransaction) return this.savepoint(scope.db, work)
+    if (scope?.inTransaction) return this.savepoint(scope, work)
     // In a test, the test's transaction is open: this one becomes a savepoint in it.
     const testTransaction = this.testTransaction
     if (testTransaction !== undefined) {
-      return runInScope(
+      return this.savepoint(
         { owner: root, db: testTransaction, inTransaction: true, tablesMayChange: false },
-        () => this.savepoint(testTransaction, work),
+        work,
       )
     }
 
@@ -142,7 +151,6 @@ export class DatabaseManager {
     if (!Number.isInteger(attempts) || attempts < 1) {
       throw new TypeError(`attempts must be a whole number of 1 or more, got ${attempts}.`)
     }
-    const { sql } = await import('kysely')
     const base = scope?.db ?? root
     for (let attempt = 1; ; attempt += 1) {
       const transaction = await base.startTransaction().execute()
@@ -158,15 +166,25 @@ export class DatabaseManager {
           work,
         )
       } catch (error) {
-        await transaction.rollback().execute()
+        // The work's error is the one to see, even when the rollback fails too (Kysely gives the
+        // connection back either way).
+        await transaction
+          .rollback()
+          .execute()
+          .catch(() => {})
         if (attempt < attempts && isConcurrencyError(error)) continue
         throw error
       }
       try {
         await transaction.commit().execute()
       } catch (error) {
-        // SQLite keeps the transaction open when COMMIT fails (the database is busy).
-        await sql`rollback`.execute(transaction).catch(() => {})
+        // A failed COMMIT (SQLite: the database is busy; a deferred foreign key) may leave the
+        // transaction open, and Kysely keeps the connection: roll back through Kysely, which
+        // ends it and gives the connection back (SQLite has only one).
+        await transaction
+          .rollback()
+          .execute()
+          .catch(() => {})
         if (attempt < attempts && isConcurrencyError(error)) continue
         throw error
       }
@@ -189,14 +207,30 @@ export class DatabaseManager {
     if (this.replayedColumns !== undefined) return this.replayedColumns()
     const scope = currentScope(root)
     const { readColumns } = await import('./columns.js')
+    const driver = (this.settings as ConnectionSettings).driver
     // Inside a scope the query must use the scope's connection: SQLite has only one.
-    if (scope?.tablesMayChange) return readColumns(scope.db, this.family())
-    if (this.columns === undefined || options.reload === true) {
-      const reading = readColumns(scope?.db ?? this.testTransaction ?? root, this.family())
+    if (scope?.tablesMayChange) return readColumns(scope.db, this.family(), driver)
+    const reload = options.reload === true
+    if (!reload && this.columnsRead !== undefined) return this.columnsRead
+    if (scope !== undefined) {
+      // Inside a transaction: read on its connection, and never wait for a read that started
+      // outside it. That read waits for a connection, and on SQLite the only one is this
+      // transaction's: both would wait forever.
+      const columns = await readColumns(scope.db, this.family(), driver)
+      if (reload || this.columnsRead === undefined) this.columnsRead = columns
+      return columns
+    }
+    if (this.columns === undefined || reload) {
+      const reading = readColumns(this.testTransaction ?? root, this.family(), driver)
       this.columns = reading
-      reading.catch(() => {
-        if (this.columns === reading) this.columns = undefined
-      })
+      reading.then(
+        (columns) => {
+          if (this.columns === reading) this.columnsRead = columns
+        },
+        () => {
+          if (this.columns === reading) this.columns = undefined
+        },
+      )
     }
     return this.columns
   }
@@ -217,6 +251,7 @@ export class DatabaseManager {
     if (transaction === undefined) return
     this.testTransaction = undefined
     this.columns = undefined
+    this.columnsRead = undefined
     await transaction.rollback().execute()
   }
 
@@ -251,22 +286,49 @@ export class DatabaseManager {
     return this.db
   }
 
-  private async savepoint<Result>(db: AnyKysely, work: () => Promise<Result>): Promise<Result> {
-    const { sql } = await import('kysely')
-    // A name of its own (MySQL replaces a savepoint of the same name).
-    this.savepoints += 1
-    const name = sql.id(`marg_savepoint_${this.savepoints}`)
-    await sql`savepoint ${name}`.execute(db)
-    let result: Result
+  /**
+   * Runs `work` in a savepoint of the scope's transaction. Savepoints side by side on one
+   * connection take turns: releasing one would release every savepoint made after it.
+   */
+  private async savepoint<Result>(
+    scope: ConnectionScope,
+    work: () => Promise<Result>,
+  ): Promise<Result> {
+    const turnKey = scope.level ?? scope.db
+    const before = this.savepointTurns.get(turnKey) ?? Promise.resolve()
+    let done!: () => void
+    const mine = new Promise<void>((resolve) => {
+      done = resolve
+    })
+    this.savepointTurns.set(
+      turnKey,
+      before.then(() => mine),
+    )
+    await before
     try {
-      result = await work()
-    } catch (error) {
-      await sql`rollback to savepoint ${name}`.execute(db)
+      const { sql } = await import('kysely')
+      const db = scope.db
+      // A name of its own (MySQL replaces a savepoint of the same name).
+      this.savepoints += 1
+      const name = sql.id(`marg_savepoint_${this.savepoints}`)
+      await sql`savepoint ${name}`.execute(db)
+      let result: Result
+      try {
+        // Savepoints made inside this one take turns among themselves.
+        result = await runInScope({ ...scope, level: {} }, work)
+      } catch (error) {
+        // The work's error is the one to see, even when undoing fails too.
+        await sql`rollback to savepoint ${name}`
+          .execute(db)
+          .then(() => sql`release savepoint ${name}`.execute(db))
+          .catch(() => {})
+        throw error
+      }
       await sql`release savepoint ${name}`.execute(db)
-      throw error
+      return result
+    } finally {
+      done()
     }
-    await sql`release savepoint ${name}`.execute(db)
-    return result
   }
 }
 
