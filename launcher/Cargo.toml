@@ -1,0 +1,21 @@
+[package]
+name = "marg"
+# Always the same version as the marg npm package (packages/marg/package.json).
+version = "0.1.0"
+edition = "2024"
+description = "The marg command: creates Marg apps and hands over to each app's own Marg."
+license = "MIT"
+repository = "https://github.com/dalpat/marg-framework"
+homepage = "https://github.com/dalpat/marg-framework#readme"
+publish = false
+
+[[bin]]
+name = "marg"
+path = "src/main.rs"
+
+[dependencies]
+serde_json = "1"
+
+[package.metadata.dist]
+# publish = false only keeps it off crates.io; dist still releases it.
+dist = true

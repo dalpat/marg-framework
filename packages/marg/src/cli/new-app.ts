@@ -137,7 +137,15 @@ export function createNewApp(options: NewAppOptions) {
   const withFrontend = (options.frontend ?? 'react') === 'react'
   if (!withAuth) removeAuthScaffold(appFolder, withFrontend)
   if (!withFrontend) removeFrontend(appFolder)
-  writeAppPackageJson(appFolder, name, margDependency(packageManager, log), withFrontend)
+  const marg = margDependency(packageManager, log)
+  writeAppPackageJson(appFolder, name, marg, withFrontend)
+  if (/^https?:\/\//.test(marg)) {
+    // npm 12 installs a package from a URL only when the project allows it.
+    writeFileSync(
+      join(appFolder, '.npmrc'),
+      '# marg comes from a URL (see package.json) until it is on npm. Remove this line then.\nallow-remote=root\n',
+    )
+  }
   log(`Created ${name} in ${appFolder}`)
 
   if (options.install) {
@@ -238,8 +246,8 @@ function margDependency(packageManager: PackageManager, log: (line: string) => v
  * The `marg` entry in a new app's package.json:
  * - an installed marg (from npm): `^<version>`, like `^0.1.0`;
  * - marg run from the Marg repo: a link to the local package (the code you are working on);
- * - `MARG_PACKAGE_SPEC` set (internal, for release checks): exactly that, like
- *   `file:/path/to/marg-0.1.0.tgz`.
+ * - `MARG_PACKAGE_SPEC` set: exactly that, like `file:/path/to/marg-0.1.0.tgz` or a URL. The
+ *   installed `marg` command (launcher/) sets it to the package file of its GitHub release.
  */
 export function margDependencySpec(options: {
   readonly packageManager: 'pnpm' | 'npm'

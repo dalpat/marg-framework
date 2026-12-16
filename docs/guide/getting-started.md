@@ -5,12 +5,32 @@
 - Node.js 24 or newer
 - pnpm (recommended) or npm
 
+## Install `marg`
+
+```bash
+curl -fsSL https://github.com/dalpat/marg-framework/releases/latest/download/install.sh | sh
+```
+
+Windows (PowerShell):
+
+```powershell
+irm https://github.com/dalpat/marg-framework/releases/latest/download/install.ps1 | iex
+```
+
+This puts one small file, `marg`, in `~/.marg/bin` and adds that folder to your PATH. Open a new
+terminal (or run the `source` line it prints). Nothing else is installed, and no sudo is needed.
+
+- Update: `marg self-update`
+- Skip the PATH change: `curl … | MARG_NO_MODIFY_PATH=1 sh`
+- Remove: `rm -rf ~/.marg ~/.config/marg`, then delete the `.config/marg/env.sh` line from your shell profile
+  (`~/.bashrc`, `~/.zshrc` or `~/.profile`)
+
 ## Make an app
 
 ```bash
-npx marg@latest new my-app
+marg new my-app
 cd my-app
-pnpm dev
+marg dev
 ```
 
 Open http://localhost:3000. You see a React page that talks to the API.
@@ -32,15 +52,13 @@ marg new my-app --git              # git repo with a first commit
 marg new my-app --no-install       # skip the install
 ```
 
-## Install `marg` once (optional)
+## One `marg` for every app
 
-```bash
-npm install -g marg
-marg new my-app
-```
+Inside an app, the installed `marg` hands over to the app's own `marg` version (in
+`node_modules`). So each app keeps its version, and a `marg self-update` never breaks an old app.
 
-Inside an app, the global `marg` hands over to the app's own `marg` version. So each app keeps
-its version, and a global update never breaks an old app.
+Until `marg` is on npm, `marg new` takes the Marg package from the GitHub release. The app's
+`package.json` then points at that file, and a one-line `.npmrc` lets npm install it.
 
 ## Try the API
 

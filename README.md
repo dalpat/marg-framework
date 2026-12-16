@@ -12,10 +12,16 @@ Route files, models, migrations, request classes, policies, auth and a `marg` CL
 Needs Node.js 24+ (pnpm is used when it is there, else npm).
 
 ```bash
-npx marg@latest new my-app   # SQLite, auth endpoints and a React page, ready to run
-cd my-app
-pnpm dev                     # open http://localhost:3000
+curl -fsSL https://github.com/dalpat/marg-framework/releases/latest/download/install.sh | sh
 ```
+
+```bash
+marg new my-app   # SQLite, auth endpoints and a React page, ready to run
+cd my-app
+marg dev          # open http://localhost:3000
+```
+
+Windows (PowerShell): `irm https://github.com/dalpat/marg-framework/releases/latest/download/install.ps1 | iex`
 
 Options: `--database=pgsql|mysql|mariadb`, `--auth=none`, `--frontend=none`, `--git`.
 

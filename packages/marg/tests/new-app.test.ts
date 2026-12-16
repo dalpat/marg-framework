@@ -81,6 +81,27 @@ test("an app made by an installed marg depends on '^<version>'", () => {
   expect(margDependencySpec({ ...base, fromRepo: true, packageSpec: '' })).toMatch(/^link:/)
 })
 
+test('an app whose marg comes from a URL (the installer, before npm) lets npm 12 fetch it', () => {
+  const url = 'https://github.com/dalpat/marg-framework/releases/download/v0.1.0/marg-0.1.0.tgz'
+  const before = process.env.MARG_PACKAGE_SPEC
+  process.env.MARG_PACKAGE_SPEC = url
+  try {
+    const appFolder = createNewApp({
+      name: 'from-url',
+      parentFolder: makeParentFolder(),
+      git: false,
+      install: false,
+      log: () => {},
+    })
+    const packageJson = JSON.parse(readFileSync(join(appFolder, 'package.json'), 'utf8'))
+    expect(packageJson.dependencies.marg).toBe(url)
+    expect(readFileSync(join(appFolder, '.npmrc'), 'utf8')).toContain('allow-remote=root')
+  } finally {
+    if (before === undefined) delete process.env.MARG_PACKAGE_SPEC
+    else process.env.MARG_PACKAGE_SPEC = before
+  }
+})
+
 test('marg new refuses a folder that is not empty', () => {
   const options = {
     name: 'my-app',

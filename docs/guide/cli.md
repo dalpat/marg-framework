@@ -87,8 +87,9 @@ marg posts:prune --days=90
 
 ## One `marg` for every app
 
-Installed globally (`npm install -g marg`), `marg` hands over to the app's own `marg` inside an
-app folder. Without a global install, use `pnpm marg …` or the `package.json` scripts
-(`pnpm dev`, `pnpm test`).
+The installed `marg` ([Getting started](getting-started.md#install-marg)) hands over to the app's
+own `marg` inside an app folder. Outside an app it only does `marg new`, `marg self-update` and
+`marg --version`. Without it, use `pnpm marg …` or the `package.json` scripts (`pnpm dev`,
+`pnpm test`).
 
 Next: [Deployment](deployment.md)

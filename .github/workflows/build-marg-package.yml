@@ -1,0 +1,39 @@
+# Packs the marg npm package (marg-<version>.tgz) into the GitHub release, so `marg new` from the
+# installed `marg` command works before marg is on npm. Called by release.yml (dist's
+# global-artifacts-jobs); an artifact named `artifacts-*` ends up in the release.
+name: Build marg package
+
+on:
+  workflow_call:
+    inputs:
+      plan:
+        required: true
+        type: string
+
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: The tag matches the package version
+        env:
+          TAG: ${{ fromJson(inputs.plan).announcement_tag }}
+        run: |
+          version=$(node -p "require('./packages/marg/package.json').version")
+          if [ "$TAG" != "v$version" ]; then
+            echo "The tag $TAG does not match packages/marg/package.json ($version)." >&2
+            exit 1
+          fi
+      - run: pnpm build
+      - run: mkdir -p release-package && pnpm --dir packages/marg pack --pack-destination "$PWD/release-package"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: artifacts-marg-package
+          path: release-package/*.tgz
+          if-no-files-found: error

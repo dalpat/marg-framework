@@ -2,7 +2,7 @@
 # - changesets waiting in .changeset/: open (or update) the "Version packages" pull request;
 # - that pull request merged (no changesets left, new version not on npm yet): publish to npm.
 # Needs the repo secret NPM_TOKEN (an npm automation token that may publish `marg`).
-name: Release
+name: Release to npm
 
 on:
   push:
@@ -33,7 +33,7 @@ jobs:
       - run: pnpm test
       - uses: changesets/action@v1
         with:
-          version: pnpm changeset version
+          version: pnpm version-packages
           publish: pnpm changeset publish
           title: Version packages
           commit: Version packages

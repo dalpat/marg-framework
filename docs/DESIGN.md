@@ -602,18 +602,36 @@ Decided 2026-12-10, after checking Laravel PHP, Rust and Go.
 
 ## 15. CLI
 
-### Install once, system-wide
+### Install once, system-wide (decided 2026-12-16)
 
 ```bash
-npm install -g marg
+curl -fsSL https://github.com/dalpat/marg-framework/releases/latest/download/install.sh | sh
 ```
 
 ```bash
 marg new my-app --git
 ```
 
-- `marg new` options (first ideas): `--git` (create a git repo), `--database=sqlite|pgsql|mysql`, `--package-manager=pnpm|npm`.
-- The same `marg` package holds the framework and the CLI. Inside an app, the global `marg` command uses **the app's own installed `marg` version**. So each app keeps its own version, and a global update never breaks an old app.
+Like Laravel: one `laravel` command for PHP, Rust and Go, a small Rust file installed with
+`curl … | sh` (built with `dist`), that needs no PHP, Rust or Go to start.
+
+- **A thin starter, not the whole CLI.** The installed `marg` file does `new`, `self-update`,
+  `--version`, checks for Node, and inside an app hands over to the app's own `marg` package
+  (`node_modules/marg`). Everything else (`make:*`, `migrate`, `dev`) runs from that package, so
+  commands always match the app's Marg version. Like `laravel new`, then `php artisan`.
+- **Rust with `dist`**, like Laravel's own CLI: a ~5 MB file that starts at once and keeps working
+  when nvm switches Node versions. `dist` makes the `curl` and PowerShell installers, checksums and
+  the GitHub release. The code is in `launcher/`.
+- **`marg new` gets the real code from the `marg` package.** Until `marg` is on npm, from the
+  package file in the same GitHub release (`marg-<version>.tgz`); the app's `package.json` then
+  points at that file.
+- Installs to `~/.marg/bin` and adds it to PATH (`MARG_NO_MODIFY_PATH=1` skips that). No sudo.
+  Windows: `irm https://github.com/dalpat/marg-framework/releases/latest/download/install.ps1 | iex`.
+- `npm install -g marg` and `npx marg@latest new` keep working once `marg` is on npm.
+- `marg new` options: `--git`, `--database=sqlite|pgsql|mysql`, `--auth=api|none`,
+  `--frontend=react|none`.
+- Inside an app, any `marg` uses **the app's own installed `marg` version**. So each app keeps its
+  own version, and a global update never breaks an old app.
 
 ### Commands
 
@@ -782,6 +800,8 @@ docs/                   framework docs (shipped inside the package too)
 - None right now.
 
 ### Decided (moved from open questions)
+
+- Installer (2026-12-16): **`curl … | sh`** installs one `marg` file, a **thin starter** (`new`, `self-update`, hand-over to the app's own `marg`), written in **Rust with `dist`** like Laravel's CLI; until `marg` is on npm, `marg new` uses the package file from the GitHub release (section 15).
 
 - Config (2026-12-09): **one file per topic**, **`env` argument with typed readers** (no global `env()`), **`Config.app.name`** to read, **start-up validation** listing every problem, **no cache step** (section 8).
 - Constructor injection (2026-12-10): **no `@Injectable()` needed**. Marg reads constructor types from source and registers needed app classes automatically; clear errors for what can't be injected (section 7).

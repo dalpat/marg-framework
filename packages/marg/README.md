@@ -11,10 +11,13 @@ request classes, policies, auth and a `marg` CLI, in TypeScript.
 Needs Node.js 24+.
 
 ```bash
-npx marg@latest new my-app
+curl -fsSL https://github.com/dalpat/marg-framework/releases/latest/download/install.sh | sh
+marg new my-app
 cd my-app
-pnpm dev        # http://localhost:3000
+marg dev        # http://localhost:3000
 ```
+
+Or, without installing anything: `npx marg@latest new my-app`.
 
 ## A taste
 

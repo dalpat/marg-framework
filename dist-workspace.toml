@@ -1,0 +1,30 @@
+# dist builds and releases the `marg` installer command (launcher/) on every `v*` tag:
+# the files for each system, install.sh / install.ps1, checksums and the GitHub release.
+[workspace]
+members = ["cargo:."]
+
+[dist]
+cargo-dist-version = "0.34.0"
+ci = "github"
+installers = ["shell", "powershell"]
+targets = [
+  "aarch64-apple-darwin",
+  "x86_64-apple-darwin",
+  "aarch64-unknown-linux-gnu",
+  "x86_64-unknown-linux-gnu",
+  "x86_64-pc-windows-msvc",
+]
+# Like Laravel's ~/.laravel/bin.
+install-path = "~/.marg/bin"
+install-updater = false
+# Pull requests only check the plan; releases happen on tags.
+pr-run-mode = "plan"
+# The marg npm package (marg-<version>.tgz) goes into the same release.
+global-artifacts-jobs = ["./build-marg-package"]
+# Adds install.sh / install.ps1 (short names) to the release.
+publish-jobs = ["./publish-install-aliases"]
+# It uploads two files to the release.
+github-custom-job-permissions = { "publish-install-aliases" = { contents = "write" } }
+# dist 0.34 writes `uses: $/.github/workflows/…` for the two jobs above; release.yml has the
+# fix (`./`) by hand. Remove this, and the fix, once dist writes `./` itself.
+allow-dirty = ["ci"]

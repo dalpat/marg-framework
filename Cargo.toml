@@ -1,0 +1,11 @@
+# Only for the `marg` installer command in launcher/ (Rust, built and released with dist).
+# The framework itself is the TypeScript package in packages/marg.
+[workspace]
+members = ["launcher"]
+resolver = "3"
+
+# What dist builds for a release: small and fast to start.
+[profile.dist]
+inherits = "release"
+lto = "thin"
+strip = true

@@ -1,0 +1,28 @@
+# Adds install.sh and install.ps1 to the GitHub release: copies of dist's marg-installer.sh and
+# marg-installer.ps1, so the documented one-liner is short:
+#   curl -fsSL https://github.com/dalpat/marg-framework/releases/latest/download/install.sh | sh
+# Called by release.yml (dist's publish-jobs), after the release is created.
+name: Publish install aliases
+
+on:
+  workflow_call:
+    inputs:
+      plan:
+        required: true
+        type: string
+
+jobs:
+  aliases:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      TAG: ${{ fromJson(inputs.plan).announcement_tag }}
+    steps:
+      - run: |
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" \
+            --pattern marg-installer.sh --pattern marg-installer.ps1
+          cp marg-installer.sh install.sh
+          cp marg-installer.ps1 install.ps1
+          gh release upload "$TAG" install.sh install.ps1 --repo "$GITHUB_REPOSITORY" --clobber
