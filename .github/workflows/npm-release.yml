@@ -18,7 +18,8 @@ jobs:
     name: Publish to npm
     runs-on: ubuntu-latest
     env:
-      NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+      # Not NODE_AUTH_TOKEN: setup-node fills that with a placeholder when there is no token.
+      HAS_NPM_TOKEN: ${{ secrets.NPM_TOKEN != '' }}
     steps:
       - uses: actions/checkout@v5
       - uses: pnpm/action-setup@v4
@@ -28,20 +29,22 @@ jobs:
           cache: pnpm
           registry-url: https://registry.npmjs.org
       - name: No NPM_TOKEN yet
-        if: env.NODE_AUTH_TOKEN == ''
+        if: env.HAS_NPM_TOKEN != 'true'
         run: echo "::notice::NPM_TOKEN is not set, so marg ${GITHUB_REF_NAME} is not published to npm."
       - name: The tag matches the package version
-        if: env.NODE_AUTH_TOKEN != ''
+        if: env.HAS_NPM_TOKEN == 'true'
         run: |
           version=$(node -p "require('./packages/marg/package.json').version")
           if [ "$GITHUB_REF_NAME" != "v$version" ]; then
             echo "The tag $GITHUB_REF_NAME does not match packages/marg/package.json ($version)." >&2
             exit 1
           fi
-      - if: env.NODE_AUTH_TOKEN != ''
+      - if: env.HAS_NPM_TOKEN == 'true'
         run: pnpm install --frozen-lockfile
-      - if: env.NODE_AUTH_TOKEN != ''
+      - if: env.HAS_NPM_TOKEN == 'true'
         run: pnpm build
       - name: Publish
-        if: env.NODE_AUTH_TOKEN != ''
+        if: env.HAS_NPM_TOKEN == 'true'
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
         run: pnpm --dir packages/marg publish --access public --provenance --no-git-checks
