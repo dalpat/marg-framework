@@ -15,7 +15,7 @@
     "test:watch": "vitest",
     "lint": "biome check .",
     "format": "biome check --write .",
-    "version-packages": "changeset version && node scripts/sync-launcher-version.js",
+    "version-packages": "changeset version && node scripts/sync-launcher-version.js && biome format --write packages/marg/CHANGELOG.md",
     "clean": "rm -rf packages/*/dist packages/*/*.tsbuildinfo packages/marg/starter"
   },
   "devDependencies": {
