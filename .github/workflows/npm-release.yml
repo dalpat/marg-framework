@@ -1,24 +1,24 @@
-# Releases with Changesets. On every push to main:
-# - changesets waiting in .changeset/: open (or update) the "Version packages" pull request;
-# - that pull request merged (no changesets left, new version not on npm yet): publish to npm.
-# Needs the repo secret NPM_TOKEN (an npm automation token that may publish `marg`).
+# Publishes the marg package to npm when a release tag (vX.Y.Z) is pushed by `pnpm release`.
+# The same tag makes release.yml build the installer release, so both always have one version.
+# Needs the repo secret NPM_TOKEN (an npm automation token that may publish `marg`); without it,
+# this run only says so and stops.
 name: Release to npm
 
 on:
   push:
-    branches: [main]
-
-concurrency: release-${{ github.ref }}
+    tags:
+      - "v[0-9]+.[0-9]+.[0-9]+*"
 
 permissions:
-  contents: write # version commits and tags
-  pull-requests: write # the "Version packages" pull request
+  contents: read
   id-token: write # npm provenance
 
 jobs:
-  release:
-    name: Version or publish
+  publish:
+    name: Publish to npm
     runs-on: ubuntu-latest
+    env:
+      NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
     steps:
       - uses: actions/checkout@v5
       - uses: pnpm/action-setup@v4
@@ -27,18 +27,21 @@ jobs:
           node-version: 24
           cache: pnpm
           registry-url: https://registry.npmjs.org
-      - run: pnpm install --frozen-lockfile
-      - run: pnpm lint
-      - run: pnpm build
-      - run: pnpm test
-      - uses: changesets/action@v1
-        with:
-          version: pnpm version-packages
-          publish: pnpm changeset publish
-          title: Version packages
-          commit: Version packages
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
-          NPM_CONFIG_PROVENANCE: true
+      - name: No NPM_TOKEN yet
+        if: env.NODE_AUTH_TOKEN == ''
+        run: echo "::notice::NPM_TOKEN is not set, so marg ${GITHUB_REF_NAME} is not published to npm."
+      - name: The tag matches the package version
+        if: env.NODE_AUTH_TOKEN != ''
+        run: |
+          version=$(node -p "require('./packages/marg/package.json').version")
+          if [ "$GITHUB_REF_NAME" != "v$version" ]; then
+            echo "The tag $GITHUB_REF_NAME does not match packages/marg/package.json ($version)." >&2
+            exit 1
+          fi
+      - if: env.NODE_AUTH_TOKEN != ''
+        run: pnpm install --frozen-lockfile
+      - if: env.NODE_AUTH_TOKEN != ''
+        run: pnpm build
+      - name: Publish
+        if: env.NODE_AUTH_TOKEN != ''
+        run: pnpm --dir packages/marg publish --access public --provenance --no-git-checks

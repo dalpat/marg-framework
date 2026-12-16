@@ -35,6 +35,7 @@ pnpm test        # type-checks the tests, then Vitest (SQLite, memory cache)
 pnpm lint        # Biome: lint + format check
 pnpm format      # Biome: fix
 pnpm changeset   # a release note for every change users will notice
+pnpm release     # release a new version (see "Releasing")
 ```
 
 Database tests (PostgreSQL, MySQL, Redis) use the throwaway servers in `docker-compose.yml`
@@ -75,6 +76,20 @@ docs/agent-sessions/   local AI session transcripts (git-ignored)
 - **Style:** Biome (two spaces, single quotes, no semicolons, 100 columns). Short, plain English
   in comments, errors and docs.
 - **Ask first** before publishing to npm, pushing, or changing anything outside this repo.
+
+## Releasing
+
+- Only when the maintainer asks. First run `pnpm release --check`: it shows the next version.
+  Tell the maintainer, and go on when they say yes.
+- Then `pnpm release`. It checks main is clean and up to date, runs lint, build and tests, bumps
+  the version from the changesets (changelog, `launcher/`), commits `Release vX.Y.Z`, tags
+  `vX.Y.Z` and pushes both.
+- The tag starts GitHub: `release.yml` (dist) builds the installer release (`install.sh`, the
+  `marg` file for every system, `marg-X.Y.Z.tgz`); `npm-release.yml` publishes to npm.
+- Never run `npm publish`, `changeset version` or `git tag` by hand.
+- After: check both runs (`gh run list`), then test the one-liner in a clean container:
+  `curl -fsSL https://github.com/dalpat/marg-framework/releases/latest/download/install.sh | sh`,
+  then `marg new blog` and `marg dev`.
 
 ## Things that bite
 

@@ -57,8 +57,9 @@ mkdir /tmp/cli && cd /tmp/cli && pnpm add "$TARBALL"
 MARG_PACKAGE_SPEC="file:$TARBALL" node_modules/.bin/marg new smoke-app
 ```
 
-`MARG_PACKAGE_SPEC` is internal: it sets the app's `marg` dependency. Without it, an installed
-`marg` writes `"marg": "^<version>"`.
+`MARG_PACKAGE_SPEC` sets the app's `marg` dependency (a version, a URL or a packed file). The
+installed `marg` command (`launcher/`) sets it to the package file of its GitHub release. Without
+it, an installed `marg` writes `"marg": "^<version>"`.
 
 ## Changesets (every user-facing change)
 
@@ -70,7 +71,15 @@ pnpm changeset          # pick marg, the bump, write one line for the changelog
 - Commit the new file in `.changeset/` with your change.
 - No changeset for docs, tests or CI only.
 
-Releases are done by CI (`.github/workflows/release.yml`).
+## Releasing (maintainers)
+
+```bash
+pnpm release --check    # the next version, nothing changes
+pnpm release            # checks, lint, build, tests, version bump, commit, tag vX.Y.Z, push
+```
+
+The tag starts GitHub: `release.yml` (dist) builds the installer release, and `npm-release.yml`
+publishes to npm (with the `NPM_TOKEN` secret). Never publish or tag by hand.
 
 ## Code style
 
