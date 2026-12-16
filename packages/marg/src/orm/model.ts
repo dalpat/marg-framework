@@ -2,6 +2,8 @@
 import type { DatabaseTables } from '../db/manager.js'
 import { ModelError, ModelNotFoundException } from './errors.js'
 import type { FactoryFor } from './factory.js'
+// Sets up `Model.factory()`, also for apps that import models only from marg/auth.
+import './factory.js'
 import { callRelation, modelMeta, runningRelationName, setModelBase } from './model-meta.js'
 import { runtime, snapshot, stateOf } from './model-state.js'
 import type { Paginator } from './paginator.js'

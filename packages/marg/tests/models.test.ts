@@ -297,6 +297,17 @@ for (const database of testDatabases()) {
       expect((error as NotFoundException).getStatus()).toBe(404)
     })
 
+    test('an id that is not a whole number finds nothing (404), on every database', async () => {
+      // What `Number(id)` makes of `/posts/abc`, `/posts/1.5` and `/posts/99999999999999999999`.
+      for (const id of [Number('abc'), 1.5, Number('99999999999999999999'), Infinity]) {
+        queries = []
+        expect(await Post.find(id)).toBeNull()
+        expect(queries).toEqual([])
+        const missing = Post.findOrFail(id)
+        await expect(missing).rejects.toThrow(ModelNotFoundException)
+      }
+    })
+
     test('paginate gives one page and the total, and serializes like Laravel (camelCase)', async () => {
       const user = await newUser()
       for (let index = 1; index <= 5; index += 1) {

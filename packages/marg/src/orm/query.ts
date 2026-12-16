@@ -265,9 +265,13 @@ export class ModelQuery<M extends AnyModel, B extends AnyModel = M> {
     return model
   }
 
-  /** The model with this id, or `null` (also for no id: `find(undefined)` runs no query). */
+  /**
+   * The model with this id, or `null`. No id (`find(undefined)`) and a number that can't be an id
+   * (`Number('abc')`, `1.5`, too big) run no query: PostgreSQL would fail on them, not find nothing.
+   */
   async find(id: KeyOf<B>): Promise<M | null> {
     if (id === undefined || id === null) return null
+    if (typeof id === 'number' && !Number.isSafeInteger(id)) return null
     this.wheres.push(keyIs(id))
     return this.first()
   }

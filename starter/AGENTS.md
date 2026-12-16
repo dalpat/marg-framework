@@ -361,7 +361,7 @@ Also: `Post.all()`, `find` (null when missing), `first`, `where({ … })`, `orWh
 `latest`/`oldest` (by `createdAt`), `take`/`skip`, `count`, `exists`, and on a query `update({ … })`
 and `delete()`. A condition never widens a query: `undefined` (`where({ id: maybeId })`,
 `where('id', undefined)`) and `where({})` throw a `ModelError` (use `null` for `IS NULL`;
-`find(undefined)` is `null`), and values must be plain (text, number, boolean, `Date`, `null`;
+`find(undefined)` and `find(Number('abc'))` are `null`), and values must be plain (text, number, boolean, `Date`, `null`;
 objects and arrays only for JSON columns), in writes too. Return a model, a list or a page from a controller: it goes out as JSON with
 camelCase keys. A page is `{ data, currentPage, perPage, total, lastPage, from, to, path,
 firstPageUrl, lastPageUrl, nextPageUrl, prevPageUrl, links }` (URLs keep the other query values).

@@ -92,6 +92,8 @@ Conditions are checked, so a mistake never widens a query (or a delete):
 
 - `undefined` is an error: `where({ id: maybeId })`, `where('id', undefined)`,
   `whereIn('id', [undefined])`. Use `null` for `IS NULL`. `find(undefined)` gives `null`.
+- An id that is not a whole number (`Number('abc')`, `1.5`, too big) finds nothing, with no
+  query, on every database. So `findOrFail(Number(id))` on `/posts/abc` is a 404.
 - `where({})` is an error (it would match every row). To mean every row, leave `where` out.
 - Values must be plain: text, a number, a boolean, a `Date` or `null`. An object or array (say,
   from an unchecked request body) is an error, except for a JSON column. Writes too.
