@@ -768,30 +768,54 @@ docs/                   framework docs (shipped inside the package too)
 
 ## The monorepo keeps room for more packages later (for example a docs site).
 
-## 18. Scope
+## 18. Roadmap (decided 2026-12-20)
 
-### v1 (API-first)
+### Roadmap 1: built (v0.2.0)
 
-- App structure, auto-discovery, config, `.env`
-- Routing, controllers, middleware
-- Models, relations, eager loading, migrations (up and down)
-- Requests (validation) and policies
-- JSON responses: no resource classes, paginator with page URLs (folded into the auth step)
-- Auth: session cookie and API tokens
-- Facades: cache, config, log, auth
-- Serving the frontend (one deploy)
-- Testing helpers and fakes
-- CLI, agent files, local docs
+1. Repo base: one `marg` package, TypeScript 7
+2. Route files on Nest, `marg new`, `marg serve`
+3. Config and `.env`
+4. Injection into plain classes (no `@Injectable()`)
+5. Database and migrations (SQLite, PostgreSQL, MySQL)
+6. Models, relations, factories, seeders, types from migrations
+7. Requests and policies
+8. Auth: cookies for the app's own frontend, tokens for other clients
+9. `Cache` and `Log`
+10. Frontend: React, `marg dev`, one deploy
+11. Testing helpers
+12. CLI: `make:*`, `route:list`, own commands
 
-### Later
+Since then: the security and data fixes, the PostgreSQL and factory fixes, the `curl | sh`
+installer (section 15) and `pnpm release`.
 
-- Queues and jobs
-- Mail and notifications
-- Events and WebSockets
-- Scheduler
-- File storage
-- MCP server for AI agents
-- More frontend starters (Vue and others)
+### Roadmap 2, part A: finish v1
+
+| Step | What                                                                                                                                                                                                                                                                                                                                                                          |
+| ---- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 13   | **Missing features:** route model binding, `whereHas` / `withCount`, `exists()` / `unique()` limited to one team (and own rules), case-insensitive search, `sum` / `avg` / `groupBy`, extra pivot columns                                                                                                                                                                     |
+| 14   | **Bug fixes**, by part: requests (`?page=` too big, `?tags[]=`, `GET /` without `text/html`), models (`create()` on a relation not typed, `sync([1, 1])`), policies (`denyAsNotFound()`), routes (inherited methods), CLI (`make:controller --model`, `make:policy UserPolicy`, WebSockets in `marg dev`, restarts, SIGTERM), testing (facades shared between parallel tests) |
+| 15   | **Developer experience:** custom middleware, `Route.apiResource`, a stale-types hint, one error JSON shape, an exception handler (`APP_DEBUG`), clearer import paths, this document up to date                                                                                                                                                                                |
+| 16   | **Agent files:** a short, correct `starter/AGENTS.md`, agent skills (`.agents/skills/`), docs inside the package (section 14)                                                                                                                                                                                                                                                 |
+| 17   | **v1.0 release:** `NPM_TOKEN`, a security contact, checks on macOS and Windows, publish to npm                                                                                                                                                                                                                                                                                |
+
+### Roadmap 2, part B: after v1
+
+| Step | What                                                          | Needs  |
+| ---- | ------------------------------------------------------------- | ------ |
+| 18   | Queues and jobs                                               |        |
+| 19   | Mail                                                          | 18     |
+| 20   | Auth extras: email verification, password reset, social login | 19     |
+| 21   | Notifications                                                 | 18, 19 |
+| 22   | Events, listeners, model events                               | 18     |
+| 23   | Scheduler                                                     | 18     |
+| 24   | File storage                                                  |        |
+| 25   | WebSockets and broadcasting                                   | 22     |
+| 26   | MCP server for AI agents                                      |        |
+| 27   | Frontend options: login screens (like Breeze), Vue, Inertia   | 20     |
+| 28   | Extras: `marg tinker`, an optional typed API client           |        |
+
+The order follows what each step needs: queues first, because mail, notifications and events use
+them. Before each step: check Laravel PHP, Rust and Go, then decide the choices.
 
 ---
 
@@ -801,6 +825,7 @@ docs/                   framework docs (shipped inside the package too)
 
 ### Decided (moved from open questions)
 
+- Roadmap 2 (2026-12-20): **finish v1 first** (missing features, bug fixes, developer experience, agent files, v1.0 on npm), **then** queues, mail, auth extras, notifications, events, scheduler, storage, WebSockets, MCP, frontend options (section 18).
 - Installer (2026-12-16): **`curl … | sh`** installs one `marg` file, a **thin starter** (`new`, `self-update`, hand-over to the app's own `marg`), written in **Rust with `dist`** like Laravel's CLI; until `marg` is on npm, `marg new` uses the package file from the GitHub release (section 15).
 
 - Config (2026-12-09): **one file per topic**, **`env` argument with typed readers** (no global `env()`), **`Config.app.name`** to read, **start-up validation** listing every problem, **no cache step** (section 8).
