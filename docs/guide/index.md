@@ -21,7 +21,9 @@ Short pages. Read them in order the first time.
 Every new app has `AGENTS.md` (and `CLAUDE.md`, which points to it). It lists every option of
 this version, for you and for your AI agent. This guide is the friendly tour.
 
-## Not in 0.1 yet
+## Not built yet
 
 - Queues, mail, events, scheduler, file storage
-- Route model binding, `apiResource`, CORS settings
+- Route model binding, `apiResource`
+
+Built since 0.1: your own middleware, rate limits (`Throttle`) and CORS (`config/cors.ts`).

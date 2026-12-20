@@ -36,6 +36,7 @@ import { DatabaseManager } from '../db/manager.js'
 import type { ConnectionSettings } from '../db/settings.js'
 import { type Middleware, type MiddlewareClass, toMiddlewareUses } from '../http/middleware.js'
 import type { ControllerClass } from '../http/route.js'
+import { type Throttle, ThrottleRequests, throttleCounters } from '../http/throttle.js'
 import { LogManager } from '../log/logger.js'
 import { NestLogger } from '../log/nest-logger.js'
 import { LogServerErrorsInterceptor } from '../log/server-errors.js'
@@ -46,6 +47,7 @@ import { findAppFolder, loadEnvFile } from './app-folder.js'
 import { checkOneNest } from './app-packages.js'
 import { Clock, clockToken } from './clock.js'
 import { ConfigError, type LoadedConfig, loadConfig, loadedConfigToken } from './config.js'
+import { enableCors } from './cors.js'
 import {
   type AppCode,
   findControllers,
@@ -121,6 +123,8 @@ export async function startAppWith(
   const { nest, facades, appFolder, config, stop } = booted
   try {
     const app = nest as INestApplication
+    // CORS (config/cors.ts) first, so it also answers preflight requests, 404s and errors.
+    enableCors(app, config.cors)
     // Behind a load balancer: which proxies' X-Forwarded-* headers count (none by default).
     trustProxies(app, config.app.trustedProxies)
     // Marg's parts can see the request being handled (`paginate()` reads `?page=`).
@@ -242,8 +246,19 @@ async function bootApp(bootstrapFile: string, mode: BootMode, testing: TestingSt
     const middlewareClasses = unique(
       [...globalMiddleware, ...routes.flatMap((route) => routeMiddleware(route, appMiddleware))]
         .map((use) => use.middleware)
-        .filter((middleware): middleware is MiddlewareClass => typeof middleware !== 'string'),
+        .filter((middleware): middleware is MiddlewareClass => typeof middleware === 'function'),
     )
+    // Rate limits: each Throttle value gets its counter's name (stable across restarts).
+    const throttles = throttleCounters([
+      ...(['global', 'api', 'web'] as const).map((list) => ({
+        place: list,
+        entries: appMiddleware[list] ?? [],
+      })),
+      ...routes.map((route) => ({
+        place: `${route.method} ${route.path}`,
+        entries: route.middleware,
+      })),
+    ])
 
     // What Marg reads from the source (or from the list `marg build` saved): constructor types,
     // request classes, and the policy each model names.
@@ -305,6 +320,10 @@ async function bootApp(bootstrapFile: string, mode: BootMode, testing: TestingSt
     facades.bind(authRuntimeToken, authRuntime)
     const rateLimiter = new RateLimiterManager(cache.store(config.cache.limiter as CacheStoreName))
     facades.bind(RateLimiterManager, rateLimiter)
+    const throttleRunners = [...throttles].map(
+      ([throttle, counter]) =>
+        [throttle, new ThrottleRequests(throttle, counter, rateLimiter) as Middleware] as const,
+    )
 
     const module = generatedAppModule(
       app,
@@ -337,12 +356,12 @@ async function bootApp(bootstrapFile: string, mode: BootMode, testing: TestingSt
                 useFactory: (adapter: HttpAdapterHost, ...instances: Middleware[]) =>
                   new RunMiddleware(
                     globalMiddleware,
-                    new Map(
-                      middlewareClasses.map((type, index) => [
-                        type,
-                        instances[index] as Middleware,
-                      ]),
-                    ),
+                    new Map<MiddlewareClass | Throttle, Middleware>([
+                      ...middlewareClasses.map(
+                        (type, index) => [type, instances[index] as Middleware] as const,
+                      ),
+                      ...throttleRunners,
+                    ]),
                     adapter,
                   ),
                 inject: [HttpAdapterHost, ...(middlewareClasses as Type[])],

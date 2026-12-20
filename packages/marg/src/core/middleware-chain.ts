@@ -26,6 +26,7 @@ import {
   Response,
   type RouteMiddleware,
 } from '../http/middleware.js'
+import type { Throttle } from '../http/throttle.js'
 
 /** Where a controller method keeps its middleware (from the route files). */
 const middlewareKey = 'marg:middleware'
@@ -62,8 +63,11 @@ const ignore = () => {}
 export class RunMiddleware implements NestInterceptor {
   constructor(
     private readonly global: readonly MiddlewareUse[],
-    /** The app's middleware classes, made by Nest (so constructor injection works). */
-    private readonly instances: ReadonlyMap<MiddlewareClass, Middleware>,
+    /**
+     * The app's middleware classes, made by Nest (so constructor injection works), and the
+     * runner of each Throttle value.
+     */
+    private readonly instances: ReadonlyMap<MiddlewareClass | Throttle, Middleware>,
     /** Nest's HTTP adapter: it sends an early answer when Nest itself won't. */
     private readonly adapter: HttpAdapterHost,
   ) {}

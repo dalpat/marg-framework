@@ -146,6 +146,19 @@ marg db:seed                    # runs database/seeders/DatabaseSeeder
 await User.factory().count(10).create()
 ```
 
+A required foreign key (like `user_id` on `posts`) needs a value too. Give it another factory:
+Marg creates that model first and uses its id.
+
+```ts
+// database/factories/PostFactory.ts
+export default factory(Post, (fake) => ({
+  title: fake.lorem.sentence(),
+  userId: User.factory(), // a new user for each post
+}))
+
+await Post.factory().count(3).create({ userId: asha.id }) // or an existing user
+```
+
 ## Raw SQL: the way out
 
 `DB.kysely()` is [Kysely](https://kysely.dev), typed from `database/types.ts`.

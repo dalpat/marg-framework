@@ -36,6 +36,32 @@ Values come from `.env`. Real environment variables win over `.env`.
 - Bad values stop start-up with **one list of every problem**.
 - No global `env()`: app code reads `Config`, never `process.env`.
 
+### The files a new app has
+
+`app.ts`, `cache.ts`, `cors.ts`, `database.ts` and `session.ts`. Marg has defaults for the keys
+it uses itself (`app`, `cache`, `cors`, …), so an app may leave a key, or a whole file, out.
+
+`config/cors.ts` says which other sites' pages may call `api/*` from the browser:
+
+```ts
+// config/cors.ts
+export default defineConfig((env) => ({
+  paths: ['api/*'],
+  origins: env.list('CORS_ALLOWED_ORIGINS', ['*']),
+  originPatterns: [],
+  methods: ['*'],
+  headers: ['*'],
+  // So other sites' JavaScript can read the rate limit headers:
+  // ['X-RateLimit-Limit', 'X-RateLimit-Remaining', 'X-RateLimit-Reset', 'Retry-After']
+  exposedHeaders: [],
+  credentials: false,
+}))
+```
+
+Set `CORS_ALLOWED_ORIGINS=https://app.example.com` in `.env` to allow only that site. Every
+value is checked at start-up, and `credentials: true` with `*` stops the app. More in
+[CORS](routing-and-controllers.md#cors).
+
 ## Cache
 
 ```ts
@@ -52,12 +78,18 @@ await Cache.lock('reports', '10 seconds').run(async () => {
 - Also: `add`, `forever`, `has`, `pull`, `forget`, `flush`, `increment`, `decrement`, `many`.
 - Lifetimes: `'30 seconds'`, `'10 minutes'`, `'2 days'`, seconds, or a `Date`.
 - `.env`: `CACHE_STORE` = `database` (default), `memory` or `redis` (`REDIS_URL`).
+- `memory` lives in one process: with several processes (or servers), each has its own cache and
+  its own rate limit counts. Use `database` or `redis` for real limits. It drops expired items as
+  it goes.
 - Another store: `Cache.store('redis')`.
 - A lock is held once: `acquire()` on a lock that is taken is `false`, also for the same `Lock`
   object or its owner (`Cache.restoreLock(name, owner)` is for `release()`).
 - `marg cache:clear`, `marg cache:prune`.
 
 ### Rate limiting
+
+To limit whole routes, use `Throttle.perMinute(60)` (see
+[Rate limits](routing-and-controllers.md#rate-limits-throttle)). For your own counts:
 
 ```ts
 import { RateLimiter } from 'marg/cache'
@@ -75,6 +107,8 @@ if (!allowed) {
   running it. Because it counts first, 20 tries sent at once can't all pass a limit of 5.
 - Also: `tooManyAttempts`, `hit`, `attempts`, `remaining`, `availableIn`, `clear`. Checking with
   `tooManyAttempts` and counting later with `hit` is not atomic: use it to show, `attempt` to limit.
+- Counts live in `CACHE_LIMITER` (default: `CACHE_STORE`). With `memory`, each process counts on
+  its own.
 
 ## Log
 

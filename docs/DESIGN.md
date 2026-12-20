@@ -192,13 +192,47 @@ Route.get('/admin', [AdminController, 'index']).middleware([EnsureRole, 'admin']
 - **Shape:** `handle(request, next)`, like PHP and Go. Code after `await next()` runs after the
   controller (no separate "terminable" middleware, like Rust and Go).
 - **Attached by class**, like Rust and Go: a typo is an editor error, and there is no alias list to
-  register. Built-in middleware keep their names: `'auth'`, `'guest'` (later `'throttle'`).
+  register. Built-in middleware keep their names: `'auth'`, `'guest'`; a rate limit is a value,
+  `Throttle.perMinute(60)`.
 - **Parameters are typed:** `[EnsureRole, 'admin']` is checked against
   `handle(request, next, role: Role)` (PHP uses `'role:admin'` strings).
 - **Global and group middleware** in `bootstrap/app.ts`: `middleware: { global, api, web }`, the
   same place all three Laravels use.
 - **Inside:** a route's middleware runs in the order written, before validation, as one Nest
   interceptor. Nest's own middleware, guards and interceptors keep working next to it.
+
+### Throttle and CORS (decided 2026-12-20)
+
+Checked against Laravel PHP, Rust and Go (Rust and Go agree on almost everything).
+
+```ts
+// routes/api.ts
+Route.post('/messages', [MessageController, 'store']).middleware(Throttle.perMinute(60))
+Route.post('/uploads', [UploadController, 'store']).middleware(
+  Throttle.perMinute(10).and(Throttle.perDay(100)),
+)
+// bootstrap/app.ts: for every API route
+createApp({ middleware: { api: [Throttle.perMinute(60)] } })
+```
+
+- **A limit is a value** (like Rust and Go), not the string `'throttle'`: `perSecond(n)`,
+  `perMinute(n)`, `perHour(n)`, `perDay(n)`, `per(n, '5 minutes')`, `.and()`,
+  `.by(request => key)`, `.bucket('name')`, `.global()`. It goes wherever middleware goes.
+- **No named limiters** (Rust and Go have none): keep a limit in a variable to reuse it.
+- **Not on by default** for `/api` (none of the three Laravels does that). The starter's login
+  keeps its own limiter.
+- **Answers:** 429 `{ "message": "Too Many Attempts." }` with `Retry-After`; `X-RateLimit-Limit`
+  and `X-RateLimit-Remaining` on every answer. Per user, else per IP (`TRUSTED_PROXIES`). Counts
+  in the cache through `RateLimiter`, on Marg's clock. One counter per value, shared by the routes
+  that use it; its name comes from `.bucket()`, else the first place the value is attached plus
+  its limits (stable across restarts).
+- **CORS is on by default**, as a global step, like all three Laravels: Nest's own CORS, run before
+  routing (so preflights, 404s and errors get it).
+- **`config/cors.ts`** with Rust and Go's defaults: `paths: ['api/*']`, `origins` from
+  `CORS_ALLOWED_ORIGINS` (default `*`), all methods and headers, `credentials: false`. Apps
+  without the file get the defaults; values are checked at start-up.
+- **Cookies from other sites are off.** Other sites use Bearer tokens. `credentials: true` with
+  `*` stops start-up.
 
 ---
 
@@ -854,11 +888,13 @@ These items moved here from steps 13 and 15.
 **14. Bug fixes**, by part
 
 - Requests: `?page=` too big, `?tags[]=`, `GET /` without `text/html`
-- Models: `create()` on a relation not typed, `sync([1, 1])`
+- Models: `create()` on a relation not typed, `sync([1, 1])`, the factory that `make:factory` and
+  `make:model -f` write stops type-checking once the table has a required foreign key
 - Policies: `denyAsNotFound()` still shows that a record exists
 - Routes: controllers that inherit a method share one route
 - CLI: `make:controller --model`, `make:policy UserPolicy`, WebSockets in `marg dev`, restarts that
-  wait forever, SIGTERM skips shutdown
+  wait forever, SIGTERM skips shutdown, `marg dev`/`marg serve` keep a deleted source file's
+  compiled file in `dist/` (it keeps working, then start-up names a file that is gone)
 - Testing: facades shared between parallel tests
 
 **15. Developer experience**
@@ -909,6 +945,7 @@ browser tests (like Dusk).
 
 ### Decided (moved from open questions)
 
+- Throttle and CORS (2026-12-20): **a limit is a value** (`Throttle.perMinute(60)`, `.and()`, `.by()`, `.bucket()`, `.global()`), no named limiters, not on by default; **CORS on by default** for `api/*` from `config/cors.ts`, cookies from other sites off (section 6).
 - Next releases (2026-12-20): **v0.3 = the HTTP layer** (custom middleware, throttle and CORS, named routes and resources, route model binding, error handling), **v0.4 = first impression** (welcome page, docs website) (section 18).
 - Middleware (2026-12-20): **plain class with `handle(request, next)`** in `src/http/middleware/`, **attached by class** (typed parameters: `[EnsureRole, 'admin']`), built-ins keep names (`'auth'`, `'guest'`), global and group lists in `bootstrap/app.ts` (section 6).
 - Roadmap 2 (2026-12-20): **finish v1 first** (missing features, bug fixes, developer experience, agent files, v1.0 on npm), **then** queues, mail, auth extras, notifications, events, scheduler, storage, WebSockets, MCP, frontend options, HTTP client, localization, encryption (section 18). Compared with Laravel PHP on 2026-12-20: everyday Eloquent and routing gaps joined steps 13 and 15.

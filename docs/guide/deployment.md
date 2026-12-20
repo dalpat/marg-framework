@@ -30,20 +30,21 @@ marg start                    # listens on PORT
 
 ## Environment
 
-| Variable           | What                                                                        |
-| ------------------ | --------------------------------------------------------------------------- |
-| `APP_ENV`          | `production`                                                                |
-| `APP_KEY`          | signs the cookies. Required. Keep it secret. `marg key:generate --show`     |
-| `APP_URL`          | your site, like `https://example.com` (cookies for `/api` only from here)   |
-| `PORT`             | default 3000                                                                |
-| `APP_TIMEZONE`     | default `UTC`: dates are stored as this time zone's wall time               |
-| `TRUSTED_PROXIES`  | your load balancer (see [Behind a proxy](#behind-a-proxy)); default none    |
-| `STATEFUL_DOMAINS` | more sites whose `/api` requests use cookies (comma list)                   |
-| `DB_CONNECTION`    | `sqlite`, `pgsql`, `mysql`, `mariadb`                                       |
-| `DATABASE_URL`     | or `DB_HOST`, `DB_PORT`, `DB_DATABASE`, `DB_USERNAME`, `DB_PASSWORD`        |
-| `DB_SSLMODE`       | TLS to the database: `require`, `verify-ca`, `verify-full` (or `?sslmode=`) |
-| `CACHE_STORE`      | `database` (default) or `redis` (`REDIS_URL`)                               |
-| `LOG_FORMAT`       | `json` is handy for log services                                            |
+| Variable               | What                                                                        |
+| ---------------------- | --------------------------------------------------------------------------- |
+| `APP_ENV`              | `production`                                                                |
+| `APP_KEY`              | signs the cookies. Required. Keep it secret. `marg key:generate --show`     |
+| `APP_URL`              | your site, like `https://example.com` (cookies for `/api` only from here)   |
+| `PORT`                 | default 3000                                                                |
+| `APP_TIMEZONE`         | default `UTC`: dates are stored as this time zone's wall time               |
+| `TRUSTED_PROXIES`      | your load balancer (see [Behind a proxy](#behind-a-proxy)); default none    |
+| `STATEFUL_DOMAINS`     | more sites whose `/api` requests use cookies (comma list)                   |
+| `CORS_ALLOWED_ORIGINS` | other sites whose pages may call `/api` (comma list); default every site    |
+| `DB_CONNECTION`        | `sqlite`, `pgsql`, `mysql`, `mariadb`                                       |
+| `DATABASE_URL`         | or `DB_HOST`, `DB_PORT`, `DB_DATABASE`, `DB_USERNAME`, `DB_PASSWORD`        |
+| `DB_SSLMODE`           | TLS to the database: `require`, `verify-ca`, `verify-full` (or `?sslmode=`) |
+| `CACHE_STORE`          | `database` (default) or `redis` (`REDIS_URL`)                               |
+| `LOG_FORMAT`           | `json` is handy for log services                                            |
 
 - Real environment variables win over `.env`.
 - Changing `APP_KEY` logs everyone out.

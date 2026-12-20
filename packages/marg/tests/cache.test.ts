@@ -483,3 +483,24 @@ test('lifetimes are typed: a typo is a TypeScript error', async () => {
   expectTypeOf(cache.get<{ id: number }>('k')).resolves.toEqualTypeOf<{ id: number } | null>()
   expectTypeOf(cache.get('k', 0)).resolves.toEqualTypeOf<number>()
 })
+
+test('the memory store drops expired items as it goes, not only when they are read again', async () => {
+  vi.useFakeTimers({ toFake: ['Date'] })
+  try {
+    const store = new MemoryStore()
+    // Like a rate limit for 1,000 guests: a count and a timer each, never read again.
+    for (let i = 0; i < 1000; i++) {
+      await store.add(`limiter:ip-${i}`, '1', 60)
+      await store.put(`limiter:ip-${i}:timer`, '1', 60)
+    }
+    vi.setSystemTime(Date.now() + 61_000)
+    // New writes (other keys) sweep the old ones away.
+    for (let i = 0; i < 200; i++) await store.put(`fresh-${i}`, '1', 60)
+
+    // Nothing expired is left for prune() to find.
+    expect(await store.prune()).toBe(0)
+    expect(await store.get('fresh-0')).toBe('1')
+  } finally {
+    vi.useRealTimers()
+  }
+})

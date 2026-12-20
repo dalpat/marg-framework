@@ -486,6 +486,9 @@ for (const database of testDatabases()) {
       expect(created.status).toBe(401)
       expect(created.body).toEqual({ message: 'Unauthenticated.' })
       expect(created.headers.getSetCookie()).toEqual([])
+      // CORS lets every site call /api (config/cors.ts), but never with cookies.
+      expect(created.headers.get('access-control-allow-origin')).toBe('*')
+      expect(created.headers.get('access-control-allow-credentials')).toBeNull()
       expect((await forged.send('GET', '/user')).status).toBe(401)
       expect(await DB.kysely().selectFrom('personal_access_tokens').selectAll().execute()).toEqual(
         [],

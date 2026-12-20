@@ -2,6 +2,7 @@ import { type IncomingHttpHeaders, STATUS_CODES } from 'node:http'
 import { HttpException, UnauthorizedException } from '@nestjs/common'
 import { AuthorizationException, unauthorizedMessage } from '../auth/responses.js'
 import { TooManyRequestsException } from './exceptions.js'
+import { describeThrottle, isThrottle, type Throttle } from './throttle.js'
 
 /**
  * The HTTP request a middleware gets. It is Express's request, the same object Nest's `@Req()`
@@ -88,7 +89,7 @@ export interface Middleware {
 export type MiddlewareClass = new (...args: never[]) => Middleware
 
 /**
- * Built-in middleware, by name:
+ * Built-in middleware, by name (rate limits are values: `Throttle.perMinute(60)`):
  * - `'auth'`: only logged-in users (a session cookie or a Bearer token); guests get 401
  *   `{ "message": "Unauthenticated." }`.
  * - `'guest'`: only guests (like Laravel's `RedirectIfAuthenticated`); a logged-in user gets 403
@@ -101,10 +102,12 @@ export const routeMiddlewareNames: readonly RouteMiddleware[] = ['auth', 'guest'
 
 /**
  * One middleware, as a route, a group or `createApp()` lists it: a built-in name (`'auth'`), a
- * class (`EnsureSubscribed`), or a class and its parameters (`[EnsureRole, 'admin']`).
+ * rate limit (`Throttle.perMinute(60)`), a class (`EnsureSubscribed`), or a class and its
+ * parameters (`[EnsureRole, 'admin']`).
  */
 export type MiddlewareEntry =
   | RouteMiddleware
+  | Throttle
   | MiddlewareClass
   | readonly [middleware: MiddlewareClass, ...parameters: unknown[]]
 
@@ -136,27 +139,29 @@ type IsGeneral<TParameters extends readonly unknown[]> = number extends TParamet
  * more parameters can't be given bare, and the parameters of `[EnsureRole, 'admin']` must fit
  * `handle(request, next, role: Role)`.
  */
-type CheckedEntry<TEntry> = TEntry extends RouteMiddleware
+type CheckedEntry<TEntry> = TEntry extends RouteMiddleware | Throttle
   ? TEntry
-  : TEntry extends string
-    ? MiddlewareError<`'${TEntry}' is not a built-in middleware. Use 'auth', 'guest' or a middleware class.`>
-    : TEntry extends MiddlewareClass
-      ? [] extends MiddlewareParameters<TEntry>
-        ? TEntry
-        : MiddlewareError<
-            'This middleware needs parameters. Write it as:',
-            readonly [TEntry, ...MiddlewareParameters<TEntry>]
-          >
-      : TEntry extends readonly [infer TClass extends MiddlewareClass, ...unknown[]]
-        ? IsGeneral<MiddlewareParameters<TClass>> extends true
-          ? TEntry // only the general type is known (a `MiddlewareEntry[]` list)
-          : TEntry extends readonly [TClass, ...MiddlewareParameters<TClass>]
-            ? TEntry
-            : MiddlewareError<
-                'The parameters do not fit handle(). Write it as:',
-                readonly [TClass, ...MiddlewareParameters<TClass>]
-              >
-        : MiddlewareError<'Not middleware. Middleware is a class whose handle(request: Request, next: Next) returns the response: `return next()`.'>
+  : TEntry extends `throttle${string}`
+    ? MiddlewareError<'A rate limit is a value: Throttle.perMinute(60), from marg/http.'>
+    : TEntry extends string
+      ? MiddlewareError<`'${TEntry}' is not a built-in middleware. Use 'auth', 'guest' or a middleware class.`>
+      : TEntry extends MiddlewareClass
+        ? [] extends MiddlewareParameters<TEntry>
+          ? TEntry
+          : MiddlewareError<
+              'This middleware needs parameters. Write it as:',
+              readonly [TEntry, ...MiddlewareParameters<TEntry>]
+            >
+        : TEntry extends readonly [infer TClass extends MiddlewareClass, ...unknown[]]
+          ? IsGeneral<MiddlewareParameters<TClass>> extends true
+            ? TEntry // only the general type is known (a `MiddlewareEntry[]` list)
+            : TEntry extends readonly [TClass, ...MiddlewareParameters<TClass>]
+              ? TEntry
+              : MiddlewareError<
+                  'The parameters do not fit handle(). Write it as:',
+                  readonly [TClass, ...MiddlewareParameters<TClass>]
+                >
+          : MiddlewareError<'Not middleware. Middleware is a class whose handle(request: Request, next: Next) returns the response: `return next()`.'>
 
 /**
  * A middleware list, checked by TypeScript. Use it as `NoInfer<CheckedMiddleware<T>> & T`, with
@@ -170,7 +175,7 @@ export type CheckedMiddleware<TList extends readonly unknown[]> = number extends
 
 /** One middleware, ready to run: what to run, and its parameters. @internal */
 export interface MiddlewareUse {
-  readonly middleware: RouteMiddleware | MiddlewareClass
+  readonly middleware: RouteMiddleware | Throttle | MiddlewareClass
   readonly parameters: readonly unknown[]
 }
 
@@ -180,8 +185,21 @@ export interface MiddlewareUse {
  */
 export function toMiddlewareUses(entries: readonly unknown[], where: string): MiddlewareUse[] {
   return entries.map((entry) => {
+    if (isThrottle(entry)) return { middleware: entry, parameters: [] }
     const [middleware, ...parameters] = Array.isArray(entry) ? entry : [entry]
+    if (isThrottle(middleware)) {
+      throw new Error(
+        `${where}: ${describeThrottle(middleware)} takes no parameters. List it as it is: ` +
+          '`.middleware(Throttle.perMinute(60))`.',
+      )
+    }
     if (typeof middleware === 'string') {
+      if (middleware.startsWith('throttle')) {
+        throw new Error(
+          `${where}: '${middleware}' is not a built-in middleware. A rate limit is a value: ` +
+            '`Throttle.perMinute(60)`, from marg/http.',
+        )
+      }
       if (!(routeMiddlewareNames as readonly string[]).includes(middleware)) {
         throw new Error(
           `${where}: unknown route middleware '${middleware}'. Use one of: ` +
@@ -211,8 +229,12 @@ function isMiddlewareClass(value: unknown): value is MiddlewareClass {
   )
 }
 
-/** `auth`, `EnsureSubscribed`, `EnsureRole:admin` (like Laravel's `role:admin`). @internal */
+/**
+ * `auth`, `EnsureSubscribed`, `EnsureRole:admin` (like Laravel's `role:admin`),
+ * `Throttle:60/minute`. @internal
+ */
 export function describeMiddleware({ middleware, parameters }: MiddlewareUse) {
+  if (isThrottle(middleware)) return describeThrottle(middleware)
   const name = typeof middleware === 'string' ? middleware : middleware.name
   if (parameters.length === 0) return name
   const shown = parameters.map((parameter) =>

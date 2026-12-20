@@ -29,3 +29,5 @@ export type {
   RouteGroupOptions,
 } from './route.js'
 export { Route } from './route.js'
+export type { ThrottleKey, ThrottleWindow } from './throttle.js'
+export { Throttle } from './throttle.js'

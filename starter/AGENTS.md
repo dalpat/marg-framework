@@ -139,6 +139,19 @@ Route.get('/hello', [HelloController, 'index']).middleware([EnsureEmailDomain, '
   the group and route lists run once; a class in `global` and in a route's list runs twice.
 - It runs after Nest's guards and before request classes are validated. `marg route:list` shows
   it.
+- Rate limits are values: `.middleware(Throttle.perMinute(60))`, `Throttle.per(5, '10 minutes')`,
+  `.and(Throttle.perDay(100))`, `.by(() => Auth.user()?.teamId ?? 0)` (never a client-chosen
+  key), `.bucket('name')`, `.global()`. Per user, else per IP; 429 with `Retry-After`. Routes using
+  the same value share one counter. `CACHE_STORE=memory` counts per process.
+
+## CORS
+
+- `config/cors.ts`: which other sites' pages may call `api/*`. `CORS_ALLOWED_ORIGINS` in `.env`
+  (comma list, like `https://app.example.com`; default every site).
+- For their JavaScript to read the limit headers: `exposedHeaders: ['X-RateLimit-Limit',
+  'X-RateLimit-Remaining', 'X-RateLimit-Reset', 'Retry-After']`.
+- Other sites send Bearer tokens, no cookies (`credentials: false`). Your own frontend on another
+  host: `credentials: true` + `CORS_ALLOWED_ORIGINS` + `STATEFUL_DOMAINS`, `GET /api/user` first.
 
 ## Services and constructor injection
 

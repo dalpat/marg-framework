@@ -22,9 +22,19 @@ export class RateLimiterManager {
   /** Counts in a cache store (`CACHE_LIMITER`, default: the `CACHE_STORE`). */
   constructor(readonly cache: Repository) {}
 
-  /** The cache key of the count, and of when the window ends. */
-  private keys(key: string) {
-    return { count: `limiter:${key}`, timer: `limiter:${key}:timer` }
+  /** The cache key of when the window ends. */
+  private timerKey(key: string) {
+    return `limiter:${key}:timer`
+  }
+
+  /**
+   * The count's cache key in the current window (none: `undefined`). Each window has its own
+   * count, named by when the window ends, so a count never outlives its window and never needs
+   * a reset (a reset races with requests that count at the same moment).
+   */
+  private async countKey(key: string): Promise<string | undefined> {
+    const resetAt = Number(await this.cache.get(this.timerKey(key), 0))
+    return resetAt > nowSeconds() ? `limiter:${key}:${resetAt}` : undefined
   }
 
   /**
@@ -64,23 +74,31 @@ export class RateLimiterManager {
 
   /** Adds an attempt. The window starts at the first attempt and lasts `decaySeconds` (60). */
   async hit(key: string, decaySeconds = 60): Promise<number> {
+    return (await this.countAttempt(key, decaySeconds)).hits
+  }
+
+  /** @internal Adds an attempt; gives the count and a way to take it back. */
+  async countAttempt(key: string, decaySeconds: number) {
     if (!Number.isInteger(decaySeconds) || decaySeconds < 1) {
       throw new TypeError(`decaySeconds must be a whole number of 1 or more, got ${decaySeconds}.`)
     }
-    // Like Laravel: `add` starts a window (atomic, so two first hits never both start one), and
-    // `increment` counts in it (atomic, so no attempt is lost).
-    const keys = this.keys(key)
-    await this.cache.add(keys.timer, nowSeconds() + decaySeconds, decaySeconds)
-    const added = await this.cache.add(keys.count, 0, decaySeconds)
-    const hits = await this.cache.increment(keys.count)
-    // The count expired between `add` and `increment`, so `increment` made it with no expiry.
-    if (!added && hits === 1) await this.cache.put(keys.count, 1, decaySeconds)
-    return hits
+    // `add` starts a window (atomic: one request starts it, and all share its end), then
+    // `increment` counts in that window's own count (atomic, so no attempt is lost).
+    const timer = this.timerKey(key)
+    const ends = nowSeconds() + decaySeconds
+    await this.cache.add(timer, ends, decaySeconds)
+    const resetAt = Number(await this.cache.get(timer, ends))
+    const count = `limiter:${key}:${resetAt}`
+    // It lives a window longer than needed: it can't expire between `add` and `increment`.
+    await this.cache.add(count, 0, Math.max(1, resetAt - nowSeconds()) + decaySeconds)
+    const hits = await this.cache.increment(count)
+    return { hits, undo: async () => void (await this.cache.decrement(count)) }
   }
 
   /** The attempts of `key` in its current window. */
   async attempts(key: string): Promise<number> {
-    return Number(await this.cache.get(this.keys(key).count, 0))
+    const count = await this.countKey(key)
+    return count === undefined ? 0 : Number(await this.cache.get(count, 0))
   }
 
   /** How many attempts are left: `maxAttempts` minus the attempts so far (never below 0). */
@@ -90,15 +108,15 @@ export class RateLimiterManager {
 
   /** Seconds until the attempts of `key` reset (0 when there are none). */
   async availableIn(key: string): Promise<number> {
-    const resetAt = Number(await this.cache.get(this.keys(key).timer, 0))
+    const resetAt = Number(await this.cache.get(this.timerKey(key), 0))
     return Math.max(0, resetAt - nowSeconds())
   }
 
   /** Forgets the attempts of `key` (for example, after a good login). */
   async clear(key: string): Promise<void> {
-    const keys = this.keys(key)
-    await this.cache.forget(keys.count)
-    await this.cache.forget(keys.timer)
+    const count = await this.countKey(key)
+    if (count !== undefined) await this.cache.forget(count)
+    await this.cache.forget(this.timerKey(key))
   }
 }
 

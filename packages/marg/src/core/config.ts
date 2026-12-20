@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { timeZoneProblem } from '../db/time-zone.js'
 import { type LogSettings, logSettingsProblems } from '../log/settings.js'
+import { corsDefaults, corsProblems } from './cors.js'
 import type { AppCode } from './discovery.js'
 import { createEnv, type Env, type EnvironmentVariables } from './env.js'
 import { createFacade } from './facade.js'
@@ -124,6 +125,31 @@ export interface FrameworkConfig {
       database: number
     }
   }
+  /**
+   * CORS: which other sites' pages may call the API (config/cors.ts). Only for `paths`; the
+   * app's own frontend is on the same site and needs none.
+   */
+  cors: {
+    /** The paths that get CORS, like Laravel's: `['api/*']` (default). `[]` turns it off. */
+    paths: string[]
+    /** `CORS_ALLOWED_ORIGINS`: the sites that may call, like `https://app.example`. Default `['*']`. */
+    origins: string[]
+    /** Regular expressions for more sites: `['^https://.*\\.example\\.com$']`. Default `[]`. */
+    originPatterns: string[]
+    /** The methods allowed. Default `['*']`: the one the browser asks for. */
+    methods: string[]
+    /** The request headers allowed. Default `['*']`: the ones the browser asks for. */
+    headers: string[]
+    /** Response headers the other site's JavaScript may read. Default `[]`. */
+    exposedHeaders: string[]
+    /** Seconds a browser may keep a preflight answer. Default: not set. */
+    maxAge: number | undefined
+    /**
+     * Send cookies with cross-site requests. Default `false`: other sites use Bearer tokens.
+     * `true` needs `origins` to list the sites (not `*`).
+     */
+    credentials: boolean
+  }
   /** Logging. From `.env` only: an app needs no config file for it. */
   log: {
     /** `LOG_LEVEL`: `debug`, `info`, `notice`, `warning`, `error`, … Default `debug` when `APP_ENV=local`, else `info`. */
@@ -224,6 +250,7 @@ const frameworkDefaults: {
       database: env.integer('REDIS_DB', 0),
     }),
   },
+  cors: corsDefaults,
   log: {
     level: (env) =>
       env.string('LOG_LEVEL', env.string('APP_ENV', 'production') === 'local' ? 'debug' : 'info'),
@@ -277,7 +304,7 @@ export async function loadConfig(
     }
     config[section] = values
   }
-  const { app, hashing, cache, log } = config as Record<string, Record<string, unknown>>
+  const { app, hashing, cache, cors, log } = config as Record<string, Record<string, unknown>>
   if (!isPort(app?.port)) {
     problems.push(
       `app.port must be an integer from 0 to 65535, got ${JSON.stringify(app?.port)} (config/app.ts)`,
@@ -317,6 +344,7 @@ export async function loadConfig(
       )
     }
   }
+  problems.push(...corsProblems(cors ?? {}))
   problems.push(...logSettingsProblems(log as Partial<LogSettings> | undefined))
 
   if (problems.length > 0) throw new ConfigError(unique(problems))

@@ -54,7 +54,37 @@ await api('/api/login', { body: { email, password } })
 const user = await api<User>('/api/user')
 ```
 
-Frontend on another host (like `app.example.com`)? Add it to `STATEFUL_DOMAINS`.
+### Frontend on another host (cookies across hosts)
+
+A frontend on another host of the same site (like `app.example.com`, with the API on
+`api.example.com`, or Vite on `localhost:5173`) can use the session cookie too. It needs three
+settings on the API, all together:
+
+```bash
+# .env of the API
+STATEFUL_DOMAINS=app.example.com        # its /api requests use the session cookie
+CORS_ALLOWED_ORIGINS=https://app.example.com  # its pages may call /api
+SESSION_DOMAIN=.example.com             # its JavaScript can read the XSRF-TOKEN cookie
+```
+
+```ts
+// config/cors.ts
+credentials: true, // the browser sends cookies to /api from the sites above
+```
+
+- `STATEFUL_DOMAINS` is a comma list of hosts, as the browser's `Origin` shows them: with the
+  port when it is not 80 or 443 (`localhost:5173`), without it otherwise (`app.example.com`). A
+  full URL (`https://app.example.com`) works too.
+- Both hosts must be the same site (one domain, like `example.com`): browsers don't send the
+  session cookie (`SameSite=lax`) to another site. For local work, `localhost` on two ports is
+  one site; leave `SESSION_DOMAIN` unset there.
+- The frontend sends every request with `credentials: 'include'` (axios: `withCredentials`).
+- **Before its first `POST`**, it needs the CSRF cookie: send `GET /api/user` first (a guest gets
+  401, but the answer sets the `XSRF-TOKEN` cookie). Then send that cookie's value as the
+  `X-XSRF-TOKEN` header with every `POST`, `PUT`, `PATCH` and `DELETE`. Without it, the first
+  `POST /api/login` gets 403 "CSRF token mismatch".
+
+See [CORS](routing-and-controllers.md#cors) for the other CORS settings.
 
 ## Protect routes
 
@@ -130,7 +160,8 @@ this.can('create', Post) // in a request class's authorize()
 ## Settings (`.env`)
 
 - `APP_KEY`: signs the cookies. The app does not start without it (`marg key:generate`).
-- `APP_URL`: your site. `STATEFUL_DOMAINS`: more sites that use cookies (comma list).
+- `APP_URL`: your site. `STATEFUL_DOMAINS`: more sites that use cookies (comma list; see
+  [Frontend on another host](#frontend-on-another-host-cookies-across-hosts)).
 - `SESSION_DRIVER` (`database`), `SESSION_LIFETIME` (minutes), `BCRYPT_ROUNDS` (12).
 
 Next: [Config, cache and log](config-cache-log.md)
