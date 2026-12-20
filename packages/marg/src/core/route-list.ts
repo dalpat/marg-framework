@@ -1,6 +1,8 @@
 import { join } from 'node:path'
 import { RequestMethod } from '@nestjs/common'
 import { GUARDS_METADATA, METHOD_METADATA, PATH_METADATA } from '@nestjs/common/constants.js'
+import { CsrfExcept } from '../auth/csrf.js'
+import { isApiPath } from '../auth/stateful.js'
 import { describeMiddleware, type MiddlewareUse, toMiddlewareUses } from '../http/middleware.js'
 import type { ControllerClass } from '../http/route.js'
 import { joinPaths } from '../http/route.js'
@@ -29,6 +31,13 @@ export interface RouteListEntry {
    * `EnsureSubscribed`, `EnsureRole:admin`.
    */
   readonly middleware: readonly string[]
+  /**
+   * `web`: cookies + CSRF always. `api`: stateless (Bearer tokens, no CSRF), except requests from
+   * the app's own frontend, which use cookies + CSRF.
+   */
+  readonly kind: 'web' | 'api'
+  /** The path is in `createApp({ csrf: { except } })`: it skips the CSRF check. */
+  readonly csrfExcept: boolean
 }
 
 const methodOrder = ['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS']
@@ -56,6 +65,7 @@ export async function listRoutes(code: AppCode): Promise<RouteListEntry[]> {
       appMiddleware.global ?? [],
       'bootstrap/app.ts: middleware.global',
     )
+    const csrfExcept = new CsrfExcept(app.options.csrf?.except ?? [])
     const modules = await readNestModules(app.options.imports ?? [])
     const controllers = new Set<ControllerClass>([
       ...routes.map((route) => route.controller),
@@ -65,7 +75,7 @@ export async function listRoutes(code: AppCode): Promise<RouteListEntry[]> {
     const entries: RouteListEntry[] = []
     for (const controller of controllers) {
       makeNestController(controller)
-      entries.push(...controllerRoutes(controller, global))
+      entries.push(...controllerRoutes(controller, global, csrfExcept))
     }
     return entries.sort(
       (a, b) =>
@@ -81,6 +91,7 @@ export async function listRoutes(code: AppCode): Promise<RouteListEntry[]> {
 function controllerRoutes(
   controller: ControllerClass,
   global: readonly MiddlewareUse[],
+  csrfExcept: CsrfExcept,
 ): RouteListEntry[] {
   const prefixes = paths(Reflect.getMetadata(PATH_METADATA, controller))
   const classGuards = guardNames(Reflect.getMetadata(GUARDS_METADATA, controller))
@@ -95,11 +106,14 @@ function controllerRoutes(
     ]
     for (const prefix of prefixes) {
       for (const path of paths(Reflect.getMetadata(PATH_METADATA, handler))) {
+        const fullPath = joinPaths(prefix, path)
         entries.push({
           method: RequestMethod[method] ?? String(method),
-          path: joinPaths(prefix, path),
+          path: fullPath,
           action: `${controller.name}.${name}`,
           middleware,
+          kind: isApiPath(fullPath) ? 'api' : 'web',
+          csrfExcept: csrfExcept.matchesRoute(fullPath),
         })
       }
     }

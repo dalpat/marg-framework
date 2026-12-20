@@ -65,6 +65,8 @@ test('marg route:list shows the limits', () => {
       path: '/api/hello',
       action: 'HelloController.index',
       middleware: ['Throttle:100/minute', 'Throttle:2/minute'],
+      kind: 'api',
+      csrfExcept: false,
     },
   ])
 })

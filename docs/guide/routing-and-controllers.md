@@ -31,6 +31,10 @@ See every route:
 marg route:list                 # also --path=posts, --method=GET, --json
 ```
 
+Its `Kind` column says `web` (cookies + CSRF) or `api` (Bearer tokens; cookies + CSRF only from
+your own frontend), and `no CSRF` for paths in `csrf.except`. Webhooks:
+[Auth: Webhooks](auth-and-policies.md#webhooks).
+
 ## Middleware
 
 Middleware runs before (and after) the controller: check something, stop the request, or change
@@ -374,5 +378,7 @@ More in [Requests and validation](requests-and-validation.md).
 
 `@Get()`, `@Post()` and friends still work, for teams that like them. `marg route:list`
 shows those routes too. These controllers follow Nest's rules: Marg does not check their parameters.
+Outside `/api` they use cookies, so a `@Post()` there is CSRF-checked like a `routes/web.ts` route
+(a webhook: see [Webhooks](auth-and-policies.md#webhooks)).
 
 Next: [Requests and validation](requests-and-validation.md)

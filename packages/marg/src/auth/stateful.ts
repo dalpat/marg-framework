@@ -56,17 +56,6 @@ export class OwnSites {
     return site === 'same-origin' || site === 'none'
   }
 
-  /**
-   * Where a request says it comes from, by its `Origin` (else `Referer`): `'own'` (one of the
-   * app's sites), `'other'` (another site, or `Origin: null`), or `undefined` when it says nothing
-   * (curl and API tools; a browser always sends `Origin` with a POST).
-   */
-  comesFrom(request: StatefulCheckRequest): 'own' | 'other' | undefined {
-    const page = header(request, 'origin') ?? header(request, 'referer')
-    if (page === undefined) return undefined
-    return this.isOwn(page, request) ? 'own' : 'other'
-  }
-
   /** True when the page `url` (an Origin or Referer) is one of the app's sites, or this host. */
   private isOwn(url: string, request: StatefulCheckRequest): boolean {
     let page: URL

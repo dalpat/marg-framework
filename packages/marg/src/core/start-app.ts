@@ -22,10 +22,12 @@ import {
 import { ExpressAdapter } from '@nestjs/platform-express'
 import { appKeyProblem, keyBytes } from '../auth/app-key.js'
 import { Authorizer, authorizerToken } from '../auth/authorizer.js'
+import { CsrfExcept } from '../auth/csrf.js'
 import {
   AuthenticateRequests,
   type AuthRuntime,
   authRuntimeToken,
+  sendPageCookies,
   type UserModelClass,
 } from '../auth/request-auth.js'
 import { readSessionSettings, Sessions } from '../auth/session.js'
@@ -120,7 +122,7 @@ export async function startAppWith(
   testing: TestingStart | undefined,
 ): Promise<{ app: RunningApp; facades: FacadeRoot }> {
   const booted = await bootApp(bootstrapFile, { kind: 'http', options }, testing)
-  const { nest, facades, appFolder, config, stop } = booted
+  const { nest, facades, appFolder, config, sessions, stop } = booted
   try {
     const app = nest as INestApplication
     // CORS (config/cors.ts) first, so it also answers preflight requests, 404s and errors.
@@ -131,9 +133,18 @@ export async function startAppWith(
     app.use(trackRequests)
     // Files in public/ (the built frontend too), and the page for client-side routes. A missing
     // build is only worth a warning outside local development (`marg serve` is backend work).
-    serveFrontend(app, appFolder, options.frontend ?? 'build', (message) => {
-      if (config.app.env !== 'local') booted.logger.write('warning', message, undefined, 'Marg')
-    })
+    // Each page gets the XSRF-TOKEN cookie, so its first POST can send the token.
+    serveFrontend(
+      app,
+      appFolder,
+      options.frontend ?? 'build',
+      (message) => {
+        if (config.app.env !== 'local') booted.logger.write('warning', message, undefined, 'Marg')
+      },
+      sessions === undefined
+        ? undefined
+        : (request, response) => sendPageCookies(sessions, request, response),
+    )
     // `config` is what `Config` gives: `config.app.port` is `Config.app.port`.
     const port = options.port ?? config.app.port
     await (options.host === undefined ? app.listen(port) : app.listen(port, options.host))
@@ -316,6 +327,8 @@ async function bootApp(bootstrapFile: string, mode: BootMode, testing: TestingSt
         config.app.port,
         sessions?.settings.statefulDomains ?? [],
       ),
+      csrfExcept: new CsrfExcept(app.options.csrf?.except ?? []),
+      refusedServerCall: refusedServerCallHint(logger),
     }
     facades.bind(authRuntimeToken, authRuntime)
     const rateLimiter = new RateLimiterManager(cache.store(config.cache.limiter as CacheStoreName))
@@ -392,7 +405,7 @@ async function bootApp(bootstrapFile: string, mode: BootMode, testing: TestingSt
         await stopParts()
       }
     }
-    return { nest, facades, appFolder, config, logger, stop }
+    return { nest, facades, appFolder, config, logger, sessions, stop }
   } catch (error) {
     await stopParts()
     throw error
@@ -473,6 +486,29 @@ function prepareSessions(config: LoadedConfig): Sessions | undefined {
   }
   if (problems.length > 0) throw new ConfigError(problems)
   return new Sessions(settings, keyBytes(config.app.key as string))
+}
+
+/**
+ * A hint in the log when the CSRF check refuses what looks like a call from a server (a
+ * webhook): once per route, so a busy caller does not fill the log. The answer stays the same.
+ */
+function refusedServerCallHint(logger: LogManager) {
+  const told = new Set<string>()
+  return (method: string, route: string) => {
+    const key = `${method} ${route}`
+    if (told.has(key) || told.size >= 100) return
+    told.add(key)
+    const example = route.replace(/^\/+/, '').replace(/:[^/]+/g, '*') || 'webhooks/*'
+    logger.write(
+      'warning',
+      `${key} got 403 "CSRF token mismatch": the request had no Origin, Referer, ` +
+        'Sec-Fetch-Site or cookies, so it looks like a call from a server (a webhook). Calls ' +
+        'from servers belong in routes/api.ts, or add the path to csrf.except in bootstrap/app.ts: ' +
+        `createApp({ csrf: { except: ['${example}'] } }).`,
+      undefined,
+      'Marg',
+    )
+  }
 }
 
 /** The database connection is a Nest provider too, so constructor injection works. */

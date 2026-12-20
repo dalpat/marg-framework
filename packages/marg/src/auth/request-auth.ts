@@ -23,6 +23,7 @@ import { tableName } from '../orm/table-info.js'
 import { randomString, sameSecret } from './app-key.js'
 import { setAccess } from './authenticatable.js'
 import { type CookieResponse, queueCookie, readCookies } from './cookies.js'
+import type { CsrfExcept } from './csrf.js'
 import type { AuthOptions } from './current-user.js'
 import { Hash } from './hash.js'
 import { findAccessToken, markTokenUsed } from './personal-access-token.js'
@@ -47,6 +48,13 @@ export interface AuthRuntime {
   readonly findUser: AuthOptions['user']
   /** The app's own sites: their `/api` requests use the session cookie. */
   readonly ownSites: OwnSites
+  /** `createApp({ csrf: { except } })`: paths that skip the CSRF check. */
+  readonly csrfExcept?: CsrfExcept | undefined
+  /**
+   * Told when the CSRF check refuses a request that looks like a call from a server (no Origin,
+   * Referer, Sec-Fetch-Site or cookies): the app logs a hint. `route` is the route's path.
+   */
+  readonly refusedServerCall?: ((method: string, route: string) => void) | undefined
   /** `marg/testing`'s `actingAs()`: the user a test request acts as, if any. @internal */
   actingAs?: ((request: AuthHttpRequest) => Promise<ActingAs | undefined>) | undefined
 }
@@ -81,10 +89,6 @@ export class RequestAuth {
   sessionId: string | undefined
   /** The stored session, for a logged-in session. */
   record: SessionRecord | undefined
-  /** The request came with the session or remember-me cookie, so it must pass the CSRF check. */
-  hadCookie = false
-  /** The request has `Authorization: Bearer …`: no session, no CSRF check. */
-  bearer = false
   /**
    * The request may use the session cookie: a `routes/web.ts` route, or an `/api` request from
    * the app's own frontend. `false`: cookies are ignored and none are sent (Laravel Sanctum).
@@ -179,6 +183,17 @@ function passesCsrf(state: RequestAuth, sessions: Sessions): boolean {
   )
 }
 
+/** No Origin, Referer, Sec-Fetch-Site or cookies: not a browser, so likely a server (a webhook). */
+function looksLikeServer(request: AuthHttpRequest) {
+  return ['origin', 'referer', 'sec-fetch-site', 'cookie'].every(
+    (name) => header(request, name) === undefined,
+  )
+}
+
+function requestPathOf(request: AuthHttpRequest) {
+  return (request.originalUrl ?? request.url ?? '/').split('?')[0] as string
+}
+
 function tokenMismatch(state: RequestAuth): never {
   state.response.setHeader('X-CSRF-Error', 'token-mismatch')
   throw new TokenMismatchException()
@@ -194,6 +209,31 @@ function sendSessionCookies(state: RequestAuth, sessions: Sessions) {
     sessions.cookieOptions(true),
   )
   queueCookie(state.response, xsrfCookie, sessions.csrfToken(id), sessions.cookieOptions(false))
+}
+
+/**
+ * A page of the frontend (served outside Nest): the session cookie and the `XSRF-TOKEN` cookie,
+ * like every web answer in Laravel. So the page's first `POST` can send the token, also in a
+ * browser that sends no `Sec-Fetch-Site` (plain HTTP on a host that is not localhost, older
+ * Safari). Nothing is stored: a guest's session is only a signed id.
+ * @internal
+ */
+export function sendPageCookies(
+  sessions: Sessions,
+  request: { readonly headers: IncomingHttpHeaders },
+  response: CookieResponse,
+) {
+  const cookie = readCookies(header(request as AuthHttpRequest, 'cookie')).get(
+    sessions.settings.cookie,
+  )
+  const id = sessions.idFromCookie(cookie) ?? sessions.newId()
+  queueCookie(
+    response,
+    sessions.settings.cookie,
+    sessions.cookieValue(id),
+    sessions.cookieOptions(true),
+  )
+  queueCookie(response, xsrfCookie, sessions.csrfToken(id), sessions.cookieOptions(false))
 }
 
 /** A new session id for a logged-in user (so an old id can't be reused: session fixation). */
@@ -214,8 +254,8 @@ function forgetRememberCookie(state: RequestAuth, sessions: Sessions) {
 
 /**
  * The global Nest guard: works out the user of each request and sets `request.user`, before
- * route guards, pipes and controllers run. It blocks only a cookie request that fails the CSRF
- * check (403).
+ * route guards, route middleware, pipes and controllers run. It blocks only a stateful write
+ * that fails the CSRF check (403), so another site can't log a browser in either (login CSRF).
  */
 export class AuthenticateRequests implements CanActivate {
   constructor(private readonly runtime: AuthRuntime) {}
@@ -235,13 +275,16 @@ export class AuthenticateRequests implements CanActivate {
       request.user = acting.user
     }
 
+    // Whether the request is stateful alone decides about cookies and CSRF: a Bearer header
+    // changes nothing (like Laravel's web routes and Sanctum). A stateful request uses its session
+    // first (and passes the CSRF check before anything else), then a Bearer token.
     state.stateful = this.runtime.ownSites.isStateful(request)
-    const authorization = header(request, 'authorization')
-    if (authorization !== undefined && /^Bearer\s/i.test(authorization)) {
-      state.bearer = true
-      if (!hasUser(request)) await this.userFromToken(state, authorization.slice(7).trim())
-    } else if (this.runtime.sessions !== undefined && state.stateful) {
+    if (this.runtime.sessions !== undefined && state.stateful) {
       await this.startSession(state, this.runtime.sessions)
+    }
+    const authorization = header(request, 'authorization')
+    if (authorization !== undefined && /^Bearer\s/i.test(authorization) && !hasUser(request)) {
+      await this.userFromToken(state, authorization.slice(7).trim())
     }
 
     if (!hasUser(request) && this.runtime.findUser !== undefined) {
@@ -268,7 +311,6 @@ export class AuthenticateRequests implements CanActivate {
     const cookies = readCookies(header(request, 'cookie'))
     const sessionCookie = cookies.get(sessions.settings.cookie)
     const rememberCookie = cookies.get(sessions.rememberCookie)
-    state.hadCookie = sessionCookie !== undefined || rememberCookie !== undefined
 
     const now = nowSeconds()
     const id = sessions.idFromCookie(sessionCookie)
@@ -285,8 +327,23 @@ export class AuthenticateRequests implements CanActivate {
     state.record = record
     sendSessionCookies(state, sessions)
 
-    // A request with Marg's cookies must show it comes from the app's own pages.
-    if (!safeMethods.has(request.method) && state.hadCookie && !passesCsrf(state, sessions)) {
+    // Like Laravel's CSRF check: every stateful write (not GET, HEAD or OPTIONS) must show it
+    // comes from the app's own pages, with or without a cookie, unless its path is in
+    // `csrf.except`. It runs here, in the global guard, so before route middleware (a throttle
+    // too), request classes and the controller. The answer still sets the cookies above, so the
+    // frontend can send the token and try again.
+    if (
+      !safeMethods.has(request.method) &&
+      !this.runtime.csrfExcept?.matches(request.originalUrl ?? request.url ?? '/') &&
+      !passesCsrf(state, sessions)
+    ) {
+      if (looksLikeServer(request)) {
+        const route = (request as { route?: { path?: unknown } }).route?.path
+        this.runtime.refusedServerCall?.(
+          request.method,
+          typeof route === 'string' ? route : requestPathOf(request),
+        )
+      }
       tokenMismatch(state)
     }
 
@@ -382,20 +439,10 @@ function loginForThisRequest(state: RequestAuth, user: object) {
 export async function login(user: object, remember: boolean) {
   const state = currentRequestAuth('Auth.login()')
   const sessions = sessionsFor(state, 'Auth.login()')
+  // A stateless request (API tools, mobile apps, other sites) gets no cookie session.
   if (!state.stateful) {
     loginForThisRequest(state, user)
     return
-  }
-  // Like the CSRF check, for a browser with no cookie yet: another site may not log it in (login
-  // CSRF). Sec-Fetch-Site says so in new browsers; Origin (or Referer) in every browser, also on
-  // plain HTTP and in older Safari, which send no Sec-Fetch-Site.
-  const site = header(state.request, 'sec-fetch-site')
-  const fromOtherSite =
-    site === 'cross-site' ||
-    site === 'same-site' ||
-    state.runtime.ownSites.comesFrom(state.request) === 'other'
-  if (!safeMethods.has(state.request.method) && fromOtherSite && !passesCsrf(state, sessions)) {
-    tokenMismatch(state)
   }
   await startUserSession(state, sessions, user)
   const fields = user as {
@@ -495,7 +542,7 @@ export async function logout() {
     return
   }
   const sessions = state.runtime.sessions
-  if (sessions !== undefined && !state.bearer && state.stateful) {
+  if (sessions !== undefined && state.stateful) {
     if (state.sessionId !== undefined) await sessions.store.destroy(state.sessionId)
     state.sessionId = sessions.newId()
     state.record = undefined

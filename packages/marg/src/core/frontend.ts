@@ -35,6 +35,8 @@ export function serveFrontend(
   appFolder: string,
   mode: FrontendMode,
   warn: (message: string) => void,
+  /** Adds the session and XSRF-TOKEN cookies to a page answer. */
+  onPage?: (request: IncomingMessage, response: ServerResponse) => void,
 ) {
   const publicFolder = join(appFolder, 'public')
   if (existsSync(publicFolder)) {
@@ -50,16 +52,18 @@ export function serveFrontend(
     })
   }
 
-  let answerPage: ((response: ServerResponse) => void) | undefined
+  let answerPage: ((request: IncomingMessage, response: ServerResponse) => void) | undefined
   if (mode === 'vite') {
-    answerPage = (response) => {
+    answerPage = (request, response) => {
+      onPage?.(request, response)
       response.statusCode = 200
       response.setHeader(frontendPageHeader, '1')
       response.end()
     }
   } else if (existsSync(join(appFolder, builtFrontendPage))) {
     const page = readFileSync(join(appFolder, builtFrontendPage))
-    answerPage = (response) => {
+    answerPage = (request, response) => {
+      onPage?.(request, response)
       response.statusCode = 200
       response.setHeader('Content-Type', 'text/html; charset=utf-8')
       // The page names the hashed files of this build, so browsers must ask for it each time.
@@ -80,7 +84,7 @@ export function serveFrontend(
   adapter.setNotFoundHandler = (handler, ...rest) =>
     setNotFoundHandler(
       (request: IncomingMessage, response: ServerResponse, next: () => void) =>
-        isPageRequest(request) ? answer(response) : handler(request, response, next),
+        isPageRequest(request) ? answer(request, response) : handler(request, response, next),
       ...rest,
     )
 }

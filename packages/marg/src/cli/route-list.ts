@@ -14,7 +14,7 @@ export interface RouteListOptions {
 }
 
 /**
- * `marg route:list`: every route (method, path, controller method, middleware), sorted by path,
+ * `marg route:list`: every route (method, path, web or api, controller method, middleware), sorted by path,
  * like Laravel's. Returns the exit code.
  */
 export async function routeList(options: RouteListOptions): Promise<number> {
@@ -50,14 +50,25 @@ export async function routeList(options: RouteListOptions): Promise<number> {
   const bold = useColors(process.stdout)
   log('')
   for (const line of renderTable(
-    ['Method', 'Path', 'Action', 'Middleware'],
-    shown.map((route) => [route.method, route.path, route.action, route.middleware.join(', ')]),
+    ['Method', 'Path', 'Kind', 'Action', 'Middleware'],
+    shown.map((route) => [
+      route.method,
+      route.path,
+      route.csrfExcept ? `${route.kind}, no CSRF` : route.kind,
+      route.action,
+      route.middleware.join(', '),
+    ]),
     (text) => (bold ? `\u001b[1m${text}\u001b[22m` : text),
   )) {
     log(line)
   }
   log('')
   log(`  Showing ${shown.length} route${shown.length === 1 ? '' : 's'}`)
+  log('')
+  log('  web: cookies + CSRF. api: Bearer tokens, no CSRF (cookies + CSRF from your own frontend).')
+  if (shown.some((route) => route.csrfExcept)) {
+    log('  no CSRF: the path is in csrf.except (bootstrap/app.ts).')
+  }
   log('')
   return 0
 }

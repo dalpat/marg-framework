@@ -650,6 +650,18 @@ Decided 2026-12-10, after checking Laravel PHP, Rust and Go.
 - `marg new my-app --auth=none`: core only, build your own.
 - Later: starter kits with screens (after the frontend step), and packages can add their own auth.
 
+**CSRF (decided 2026-12-20)**, after checking Laravel PHP, Rust and Go:
+
+- Checked **before route middleware and controllers** for every stateful request (`routes/web.ts`,
+  Nest controllers outside `/api`, `/api` from the app's own frontend), any method except `GET`,
+  `HEAD` and `OPTIONS`, with or without a cookie. Proof: `Sec-Fetch-Site: same-origin`, or
+  `X-XSRF-TOKEN` matching the `XSRF-TOKEN` cookie (frontend pages set it).
+- **Webhooks** go in `routes/api.ts` (stateless, no CSRF), or in one list:
+  `createApp({ csrf: { except: ['webhooks/*'] } })`, like PHP's `preventRequestForgery(except:)`,
+  Rust's `PreventRequestForgery::new().except()` and Go's `ValidateCSRFToken{Except}`. `'*'` alone
+  is refused.
+- **No per-route opt-out.**
+
 **Later (after mail exists):** email verification, password reset, social login.
 
 ---
@@ -894,7 +906,8 @@ These items moved here from steps 13 and 15.
 - Routes: controllers that inherit a method share one route
 - CLI: `make:controller --model`, `make:policy UserPolicy`, WebSockets in `marg dev`, restarts that
   wait forever, SIGTERM skips shutdown, `marg dev`/`marg serve` keep a deleted source file's
-  compiled file in `dist/` (it keeps working, then start-up names a file that is gone)
+  compiled file in `dist/` (it keeps working, then start-up names a file that is gone), `marg dev`
+  keeps showing old type errors after it rewrites database/types.ts (gone after a restart)
 - Testing: facades shared between parallel tests
 
 **15. Developer experience**
@@ -945,6 +958,7 @@ browser tests (like Dusk).
 
 ### Decided (moved from open questions)
 
+- CSRF (2026-12-20): **checked before route middleware and controllers** for every stateful request except `GET`/`HEAD`/`OPTIONS`; **webhooks in `routes/api.ts` or `createApp({ csrf: { except } })`**, like Laravel PHP, Rust and Go; **no per-route opt-out** (section 13).
 - Throttle and CORS (2026-12-20): **a limit is a value** (`Throttle.perMinute(60)`, `.and()`, `.by()`, `.bucket()`, `.global()`), no named limiters, not on by default; **CORS on by default** for `api/*` from `config/cors.ts`, cookies from other sites off (section 6).
 - Next releases (2026-12-20): **v0.3 = the HTTP layer** (custom middleware, throttle and CORS, named routes and resources, route model binding, error handling), **v0.4 = first impression** (welcome page, docs website) (section 18).
 - Middleware (2026-12-20): **plain class with `handle(request, next)`** in `src/http/middleware/`, **attached by class** (typed parameters: `[EnsureRole, 'admin']`), built-ins keep names (`'auth'`, `'guest'`), global and group lists in `bootstrap/app.ts` (section 6).

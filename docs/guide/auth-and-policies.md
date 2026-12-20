@@ -11,8 +11,16 @@ Login is built in, the Laravel Sanctum way. One login for every client.
 
 - `/api` uses cookies only for requests from your own site: `APP_URL`, localhost on `PORT`, or
   `STATEFUL_DOMAINS`. Everything else is stateless: cookies are ignored, no CSRF needed.
-- `routes/web.ts` always uses cookies + CSRF. Another site can't log a browser in there: a login
-  whose `Origin` (or `Referer`, or `Sec-Fetch-Site`) is another site needs the CSRF token.
+- `routes/web.ts` always uses cookies + CSRF.
+- **When CSRF is checked:** every request that uses cookies (a `routes/web.ts` route, a Nest
+  `@Post()` outside `/api`, or `/api` from your own site), with any method except `GET`, `HEAD`
+  and `OPTIONS`, with or without a cookie. It runs before route middleware, request classes and
+  the controller. It passes with the browser's `Sec-Fetch-Site: same-origin`, or an
+  `X-XSRF-TOKEN` header that matches the `XSRF-TOKEN` cookie. Otherwise: 403 "CSRF token
+  mismatch", and the route's middleware and controller never run. Nest's own `configure(consumer)`
+  middleware runs before it, like Laravel's global middleware. An `Authorization: Bearer` header
+  changes nothing here: only whether the request is from your own site decides.
+- Calls from other servers (webhooks): see [Webhooks](#webhooks).
 
 ## The endpoints (your code)
 
@@ -47,7 +55,10 @@ The token's name is `deviceName`, or the client's name (like `Insomnia`).
 
 ## From your frontend
 
-The starter's `api()` helper does it all: same-site cookie, and the `X-XSRF-TOKEN` header.
+The starter's `api()` helper does it all: same-site cookie, and the `X-XSRF-TOKEN` header. The
+page itself sets the `XSRF-TOKEN` cookie (like every Laravel web page), so the first `POST` works
+in every browser, also those that send no `Sec-Fetch-Site` (plain HTTP on a host that is not
+`localhost`, Safari before 16.4).
 
 ```ts
 await api('/api/login', { body: { email, password } })
@@ -82,9 +93,46 @@ credentials: true, // the browser sends cookies to /api from the sites above
 - **Before its first `POST`**, it needs the CSRF cookie: send `GET /api/user` first (a guest gets
   401, but the answer sets the `XSRF-TOKEN` cookie). Then send that cookie's value as the
   `X-XSRF-TOKEN` header with every `POST`, `PUT`, `PATCH` and `DELETE`. Without it, the first
-  `POST /api/login` gets 403 "CSRF token mismatch".
+  `POST` (like `/api/login` or `/api/register`) gets 403 "CSRF token mismatch" and does nothing.
 
 See [CORS](routing-and-controllers.md#cors) for the other CORS settings.
+
+## Webhooks
+
+Calls from other servers (Stripe, GitHub, a payment provider) have no browser and no CSRF token.
+
+- **Best: put them in `routes/api.ts`.** `/api` is stateless for servers: no cookies, no CSRF.
+
+  ```ts
+  Route.post('/webhooks/stripe', [StripeWebhookController, 'handle']) // POST /api/webhooks/stripe
+  ```
+
+- **A path outside `/api`** (a provider wants `/stripe/webhook`): list it in `bootstrap/app.ts`.
+  This works for `routes/web.ts` routes and Nest `@Controller()` routes alike, like Laravel's
+  `except` list:
+
+  ```ts
+  export default createApp({ csrf: { except: ['stripe/*', 'webhooks/*'] } })
+  ```
+
+  `*` matches anything; a leading `/` makes no difference; the query string is not part of the
+  path. `'*'` alone is refused at start-up: it would turn CSRF off for the whole app.
+  `marg route:list` marks these routes `no CSRF`.
+- **Always check the provider's signature** in the controller (like `Stripe-Signature`): anyone
+  can call a webhook URL.
+- A refused call that looks like a server's (no `Origin`, `Referer`, `Sec-Fetch-Site` or cookies)
+  logs a warning that names the path and these two fixes. The answer stays the 403.
+
+**Test it like a server, with `asApiClient()`.** The default test client acts like your own
+browser page, so CSRF always passes for it, and a webhook test can pass while the real Stripe gets
+403:
+
+```ts
+test('Stripe can call the webhook', async ({ app }) => {
+  const answer = await app.asApiClient().postJson('/api/webhooks/stripe', { type: 'ping' })
+  answer.assertOk()
+})
+```
 
 ## Protect routes
 

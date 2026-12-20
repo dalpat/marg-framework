@@ -12,7 +12,7 @@ marg build              # build for production: dist/ (and the frontend: public/
 marg start              # run the built app (production)
 marg test               # run the tests once (`marg test --watch`, `marg test tests/feature/posts`)
 marg list               # every command, yours too (`marg <command> --help`: its options)
-marg route:list         # every route (`--path=posts`, `--method=GET`, `--json`)
+marg route:list         # every route, web or api (`--path=posts`, `--method=GET`, `--json`)
 marg migrate            # run the migrations that have not run yet
 marg migrate:rollback   # undo the last batch of migrations
 marg db:types           # write database/types.ts from the migrations (no database needed)
@@ -607,8 +607,7 @@ Login is built in, the Laravel Sanctum way:
   no CSRF headers needed.
 - `/api` uses cookies only for requests from your own site (`Origin`/`Referer` = `APP_URL`,
   localhost on `PORT`, or `STATEFUL_DOMAINS`). Other requests: cookies ignored, none set.
-  `routes/web.ts` always uses cookies + CSRF; a login there from another site (by `Origin`,
-  `Referer` or `Sec-Fetch-Site`) needs the CSRF token.
+  `routes/web.ts` always uses cookies + CSRF, so a `POST` there from curl needs the token too.
 
 ### The endpoints (your code)
 
@@ -683,12 +682,19 @@ user.currentAccessToken() // the token of this request, or null
 ### Your frontend: cookies and CSRF
 
 - Same domain: `POST /api/login`, then the browser sends the session cookie by itself.
-- A request with the cookie that changes something (POST, PUT, PATCH, DELETE) must come from
-  your own pages: browsers send `Sec-Fetch-Site: same-origin`, which passes. Otherwise send
-  the header `X-XSRF-TOKEN` with the value of the `XSRF-TOKEN` cookie (`api()` and axios do this).
+- Every request that uses cookies (`routes/web.ts`, a Nest `@Post()` outside `/api`, or `/api`
+  from your own site), any method but GET/HEAD/OPTIONS, must come from your own pages, cookie or
+  not. It is checked before middleware and the controller. Browsers send `Sec-Fetch-Site:
+  same-origin`, which passes. Otherwise send the header `X-XSRF-TOKEN` with the value of the
+  `XSRF-TOKEN` cookie (`api()` and axios do this; the page sets the cookie).
   Failure: 403 `{"message":"CSRF token mismatch. Send the XSRF-TOKEN cookie's value as …"}`.
 - Frontend on another host (like `app.example.com`)? Add it to `STATEFUL_DOMAINS`.
-- API tools and Bearer-token requests never need this.
+- API tools, mobile apps and other sites (not stateful) never need this. An `Authorization: Bearer`
+  header changes nothing: a request from your own site is checked with or without it.
+- **Webhooks** (calls from other servers): put them in `routes/api.ts` (no CSRF). A path outside
+  `/api`: `createApp({ csrf: { except: ['stripe/*'] } })` in `bootstrap/app.ts`. Always check the
+  provider's signature. Test them with `app.asApiClient()`: the default test client is your own
+  browser page, so CSRF always passes for it.
 
 ### Settings
 

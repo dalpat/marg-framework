@@ -3,6 +3,7 @@
 import './app-packages.js'
 import 'reflect-metadata'
 
+export type { CheckedCsrfExcept, CsrfExceptError, CsrfOptions } from '../auth/csrf.js'
 export type { AppMiddleware, AppOptions, MargApp, NestModuleImport } from './app.js'
 export { createApp } from './app.js'
 export { now } from './clock.js'

@@ -1,5 +1,6 @@
 import type { ModuleMetadata } from '@nestjs/common'
 import type { AuthorizationOptions } from '../auth/authorizer.js'
+import { type CsrfOptions, checkCsrfOptions } from '../auth/csrf.js'
 import type { AuthOptions } from '../auth/current-user.js'
 import {
   type CheckedMiddleware,
@@ -34,6 +35,13 @@ export interface AppOptions {
    * `middleware: { global: [LogRequests], api: [EnsureJson] }`.
    */
   readonly middleware?: AppMiddleware
+
+  /**
+   * The CSRF check (every request that uses cookies, except GET, HEAD and OPTIONS):
+   * `csrf: { except: ['webhooks/*'] }` lists paths that skip it, like Laravel's `except`. Calls
+   * from servers (webhooks) are best in `routes/api.ts`, which has no CSRF check.
+   */
+  readonly csrf?: CsrfOptions
 }
 
 /**
@@ -79,13 +87,18 @@ export function createApp<
   const TGlobal extends readonly unknown[] = [],
   const TApi extends readonly unknown[] = [],
   const TWeb extends readonly unknown[] = [],
+  const TCsrfExcept extends readonly unknown[] = [],
 >(
-  options: AppOptions & { readonly middleware?: AppMiddleware<TGlobal, TApi, TWeb> } = {},
+  options: AppOptions & {
+    readonly middleware?: AppMiddleware<TGlobal, TApi, TWeb>
+    readonly csrf?: CsrfOptions<TCsrfExcept>
+  } = {},
 ): MargApp {
   const middleware = options.middleware ?? {}
   for (const list of ['global', 'api', 'web'] as const) {
     toMiddlewareUses(middleware[list] ?? [], `bootstrap/app.ts: middleware.${list}`)
   }
+  checkCsrfOptions(options.csrf)
   return { [margApp]: true, options }
 }
 

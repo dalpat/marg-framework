@@ -151,7 +151,7 @@ export default command('exit:with', {
   write('src/console/helpers.ts', `export const days = 30\n`)
   write(
     'src/http/controllers/StatusController.ts',
-    `import { Controller, Get } from '@nestjs/common'
+    `import { Controller, Get, Post } from '@nestjs/common'
 
 @Controller('status')
 export class StatusController {
@@ -159,7 +159,19 @@ export class StatusController {
   index() {
     return { ok: true }
   }
+
+  @Post('hook')
+  hook() {
+    return { ok: true }
+  }
 }
+`,
+  )
+  write(
+    'bootstrap/app.ts',
+    `import { createApp } from 'marg/core'
+
+export default createApp({ csrf: { except: ['status/hook'] } })
 `,
   )
   write(
@@ -294,36 +306,51 @@ Options:
 })
 
 describe('marg route:list', () => {
-  test('a table of every route: route files and Nest decorators', () => {
+  test('a table of every route: route files and Nest decorators, web or api, csrf.except', () => {
     const { status, stdout } = marg('route:list')
     expect(status).toBe(0)
     expect(stdout).toBe(`
-  Method  Path              Action                  Middleware
-  ------  ----------------  ----------------------  ----------
-  GET     /api/hello        HelloController.index
-  GET     /api/posts        PostController.index
-  POST    /api/posts        PostController.store    auth
-  GET     /api/posts/:post  PostController.show
-  PUT     /api/posts/:post  PostController.update   auth
-  DELETE  /api/posts/:post  PostController.destroy  auth
-  GET     /status           StatusController.index
+  Method  Path              Kind          Action                  Middleware
+  ------  ----------------  ------------  ----------------------  ----------
+  GET     /api/hello        api           HelloController.index
+  GET     /api/posts        api           PostController.index
+  POST    /api/posts        api           PostController.store    auth
+  GET     /api/posts/:post  api           PostController.show
+  PUT     /api/posts/:post  api           PostController.update   auth
+  DELETE  /api/posts/:post  api           PostController.destroy  auth
+  GET     /status           web           StatusController.index
+  POST    /status/hook      web, no CSRF  StatusController.hook
 
-  Showing 7 routes
+  Showing 8 routes
+
+  web: cookies + CSRF. api: Bearer tokens, no CSRF (cookies + CSRF from your own frontend).
+  no CSRF: the path is in csrf.except (bootstrap/app.ts).
 
 `)
   })
 
   test('--path and --method filter; --json is for scripts', () => {
     const filtered = marg('route:list', '--path=posts/', '--method=put')
-    expect(filtered.stdout).toContain('PUT     /api/posts/:post  PostController.update')
+    expect(filtered.stdout).toContain('PUT     /api/posts/:post  api   PostController.update')
     expect(filtered.stdout).toContain('Showing 1 route\n')
 
     const json = marg('route:list', '--json', '--method=GET')
+    const route = (path: string, action: string, kind: 'web' | 'api') => ({
+      method: 'GET',
+      path,
+      action,
+      middleware: [],
+      kind,
+      csrfExcept: false,
+    })
     expect(JSON.parse(json.stdout)).toEqual([
-      { method: 'GET', path: '/api/hello', action: 'HelloController.index', middleware: [] },
-      { method: 'GET', path: '/api/posts', action: 'PostController.index', middleware: [] },
-      { method: 'GET', path: '/api/posts/:post', action: 'PostController.show', middleware: [] },
-      { method: 'GET', path: '/status', action: 'StatusController.index', middleware: [] },
+      route('/api/hello', 'HelloController.index', 'api'),
+      route('/api/posts', 'PostController.index', 'api'),
+      route('/api/posts/:post', 'PostController.show', 'api'),
+      route('/status', 'StatusController.index', 'web'),
+    ])
+    expect(JSON.parse(marg('route:list', '--json', '--path=hook').stdout)).toMatchObject([
+      { method: 'POST', path: '/status/hook', kind: 'web', csrfExcept: true },
     ])
     expect(marg('route:list', '--path=nothing').stdout).toBe('No routes match.\n')
   })
@@ -357,7 +384,7 @@ describe('production', () => {
     expect(prune.stdout).toBe('Would delete 1\n')
 
     const routes = runMarg(server, ['route:list', '--json'], { nodeOptions: withoutParser })
-    expect(JSON.parse(routes.stdout)).toHaveLength(7)
+    expect(JSON.parse(routes.stdout)).toHaveLength(8)
 
     // The check works: without the saved list, Marg would need the parser.
     rmSync(join(server, 'dist/bootstrap/cache/injection.json'))
