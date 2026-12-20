@@ -790,13 +790,42 @@ installer (section 15) and `pnpm release`.
 
 ### Roadmap 2, part A: finish v1
 
-| Step | What                                                                                                                                                                                                                                                                                                                                                                          |
-| ---- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 13   | **Missing features:** route model binding, `whereHas` / `withCount`, `exists()` / `unique()` limited to one team (and own rules), case-insensitive search, `sum` / `avg` / `groupBy`, extra pivot columns                                                                                                                                                                     |
-| 14   | **Bug fixes**, by part: requests (`?page=` too big, `?tags[]=`, `GET /` without `text/html`), models (`create()` on a relation not typed, `sync([1, 1])`), policies (`denyAsNotFound()`), routes (inherited methods), CLI (`make:controller --model`, `make:policy UserPolicy`, WebSockets in `marg dev`, restarts, SIGTERM), testing (facades shared between parallel tests) |
-| 15   | **Developer experience:** custom middleware, `Route.apiResource`, a stale-types hint, one error JSON shape, an exception handler (`APP_DEBUG`), clearer import paths, this document up to date                                                                                                                                                                                |
-| 16   | **Agent files:** a short, correct `starter/AGENTS.md`, agent skills (`.agents/skills/`), docs inside the package (section 14)                                                                                                                                                                                                                                                 |
-| 17   | **v1.0 release:** `NPM_TOKEN`, a security contact, checks on macOS and Windows, publish to npm                                                                                                                                                                                                                                                                                |
+**13. Missing features**
+
+- Route model binding
+- Relations: `whereHas`, `withCount`, `hasManyThrough`, polymorphic relations, extra pivot columns
+- Models: soft deletes, `firstOrCreate`, `updateOrCreate`, `pluck`, `chunk`, custom casts,
+  accessors and mutators
+- Queries: case-insensitive search, `sum` / `avg` / `groupBy`
+- Validation: more rules (closer to Laravel's list), own rule objects, `exists()` / `unique()`
+  limited to one team
+
+**14. Bug fixes**, by part
+
+- Requests: `?page=` too big, `?tags[]=`, `GET /` without `text/html`
+- Models: `create()` on a relation not typed, `sync([1, 1])`
+- Policies: `denyAsNotFound()` still shows that a record exists
+- Routes: controllers that inherit a method share one route
+- CLI: `make:controller --model`, `make:policy UserPolicy`, WebSockets in `marg dev`, restarts that
+  wait forever, SIGTERM skips shutdown
+- Testing: facades shared between parallel tests
+
+**15. Developer experience**
+
+- Routes: custom middleware, `throttle` middleware, CORS, `Route.apiResource`, named routes and
+  URLs
+- Errors: one error JSON shape, an exception handler (`APP_DEBUG`)
+- Testing: console tests (`app.command(…)`)
+- A stale-types hint, clearer import paths, this document up to date
+
+**16. Agent files**
+
+- A short, correct `starter/AGENTS.md`, agent skills (`.agents/skills/`), docs inside the package
+  (section 14)
+
+**17. v1.0 release**
+
+- `NPM_TOKEN`, a security contact, checks on macOS and Windows, publish to npm
 
 ### Roadmap 2, part B: after v1
 
@@ -813,9 +842,16 @@ installer (section 15) and `pnpm release`.
 | 26   | MCP server for AI agents                                      |        |
 | 27   | Frontend options: login screens (like Breeze), Vue, Inertia   | 20     |
 | 28   | Extras: `marg tinker`, an optional typed API client           |        |
+| 29   | HTTP client, with fakes for tests (like `Http::fake()`)       |        |
+| 30   | Localization: translations, validation messages per language  |        |
+| 31   | Encryption (`Crypt`)                                          |        |
 
 The order follows what each step needs: queues first, because mail, notifications and events use
-them. Before each step: check Laravel PHP, Rust and Go, then decide the choices.
+them. Steps without needs can move earlier when an app needs them. Before each step: check Laravel
+PHP, Rust and Go, then decide the choices.
+
+**Not scheduled (after v1):** tools like Horizon, Telescope, Pulse, Scout, Cashier and Pennant;
+browser tests (like Dusk).
 
 ---
 
@@ -825,7 +861,7 @@ them. Before each step: check Laravel PHP, Rust and Go, then decide the choices.
 
 ### Decided (moved from open questions)
 
-- Roadmap 2 (2026-12-20): **finish v1 first** (missing features, bug fixes, developer experience, agent files, v1.0 on npm), **then** queues, mail, auth extras, notifications, events, scheduler, storage, WebSockets, MCP, frontend options (section 18).
+- Roadmap 2 (2026-12-20): **finish v1 first** (missing features, bug fixes, developer experience, agent files, v1.0 on npm), **then** queues, mail, auth extras, notifications, events, scheduler, storage, WebSockets, MCP, frontend options, HTTP client, localization, encryption (section 18). Compared with Laravel PHP on 2026-12-20: everyday Eloquent and routing gaps joined steps 13 and 15.
 - Installer (2026-12-16): **`curl … | sh`** installs one `marg` file, a **thin starter** (`new`, `self-update`, hand-over to the app's own `marg`), written in **Rust with `dist`** like Laravel's CLI; until `marg` is on npm, `marg new` uses the package file from the GitHub release (section 15).
 
 - Config (2026-12-09): **one file per topic**, **`env` argument with typed readers** (no global `env()`), **`Config.app.name`** to read, **start-up validation** listing every problem, **no cache step** (section 8).
