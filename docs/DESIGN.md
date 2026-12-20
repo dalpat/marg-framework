@@ -165,6 +165,41 @@ Route.group({ middleware: ['auth'] }, () => {
 
 **How route files reach Nest:** at startup, Marg applies Nest's own decorators (`@Controller`, `@Get`…) to the controller classes, using the routes from the route files. Nest then handles every request itself, so guards, pipes, interceptors and exception filters keep working. Marg never registers routes on Express directly.
 
+### Middleware (decided 2026-12-20)
+
+Checked against Laravel PHP, Rust and Go. A middleware is a plain class with
+`handle(request, next)`, in `src/http/middleware/`. Nothing to register: Marg finds a class when a
+route or `createApp()` uses it.
+
+```ts
+// src/http/middleware/EnsureSubscribed.ts
+export class EnsureSubscribed {
+  constructor(private billing: BillingService) {} // injection works
+
+  async handle(request: Request, next: Next) {
+    if (!(await this.billing.isSubscribed(Auth.user()))) abort(402, 'Please subscribe.')
+    const response = await next()
+    // code here runs after the controller
+    return response
+  }
+}
+
+// routes/api.ts
+Route.get('/reports', [ReportController, 'index']).middleware('auth', EnsureSubscribed)
+Route.get('/admin', [AdminController, 'index']).middleware([EnsureRole, 'admin'])
+```
+
+- **Shape:** `handle(request, next)`, like PHP and Go. Code after `await next()` runs after the
+  controller (no separate "terminable" middleware, like Rust and Go).
+- **Attached by class**, like Rust and Go: a typo is an editor error, and there is no alias list to
+  register. Built-in middleware keep their names: `'auth'`, `'guest'` (later `'throttle'`).
+- **Parameters are typed:** `[EnsureRole, 'admin']` is checked against
+  `handle(request, next, role: Role)` (PHP uses `'role:admin'` strings).
+- **Global and group middleware** in `bootstrap/app.ts`: `middleware: { global, api, web }`, the
+  same place all three Laravels use.
+- **Inside:** a route's middleware runs in the order written, before validation, as one Nest
+  interceptor. Nest's own middleware, guards and interceptors keep working next to it.
+
 ---
 
 ## 7. Services: facades by default
@@ -788,11 +823,27 @@ docs/                   framework docs (shipped inside the package too)
 Since then: the security and data fixes, the PostgreSQL and factory fixes, the `curl | sh`
 installer (section 15) and `pnpm release`.
 
+### Next releases (decided 2026-12-20)
+
+**v0.3: the HTTP layer**, in this order (each builds on the one before):
+
+1. Custom middleware (decided: section 6)
+2. `throttle` middleware and CORS
+3. Named routes, `route()` URLs, `Route.resource` / `Route.apiResource`
+4. Route model binding
+5. Error and exception handling: one error JSON shape, an exception handler (`APP_DEBUG`)
+
+**v0.4: first impression**
+
+6. A proper welcome page
+7. A docs website: pages for what is built, and "stay tuned" pages for roadmap items that are not
+
+These items moved here from steps 13 and 15.
+
 ### Roadmap 2, part A: finish v1
 
 **13. Missing features**
 
-- Route model binding
 - Relations: `whereHas`, `withCount`, `hasManyThrough`, polymorphic relations, extra pivot columns
 - Models: soft deletes, `firstOrCreate`, `updateOrCreate`, `pluck`, `chunk`, custom casts,
   accessors and mutators
@@ -812,9 +863,6 @@ installer (section 15) and `pnpm release`.
 
 **15. Developer experience**
 
-- Routes: custom middleware, `throttle` middleware, CORS, `Route.apiResource`, named routes and
-  URLs
-- Errors: one error JSON shape, an exception handler (`APP_DEBUG`)
 - Testing: console tests (`app.command(…)`)
 - A stale-types hint, clearer import paths, this document up to date
 
@@ -861,6 +909,8 @@ browser tests (like Dusk).
 
 ### Decided (moved from open questions)
 
+- Next releases (2026-12-20): **v0.3 = the HTTP layer** (custom middleware, throttle and CORS, named routes and resources, route model binding, error handling), **v0.4 = first impression** (welcome page, docs website) (section 18).
+- Middleware (2026-12-20): **plain class with `handle(request, next)`** in `src/http/middleware/`, **attached by class** (typed parameters: `[EnsureRole, 'admin']`), built-ins keep names (`'auth'`, `'guest'`), global and group lists in `bootstrap/app.ts` (section 6).
 - Roadmap 2 (2026-12-20): **finish v1 first** (missing features, bug fixes, developer experience, agent files, v1.0 on npm), **then** queues, mail, auth extras, notifications, events, scheduler, storage, WebSockets, MCP, frontend options, HTTP client, localization, encryption (section 18). Compared with Laravel PHP on 2026-12-20: everyday Eloquent and routing gaps joined steps 13 and 15.
 - Installer (2026-12-16): **`curl … | sh`** installs one `marg` file, a **thin starter** (`new`, `self-update`, hand-over to the app's own `marg`), written in **Rust with `dist`** like Laravel's CLI; until `marg` is on npm, `marg new` uses the package file from the GitHub release (section 15).
 
