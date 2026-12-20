@@ -100,6 +100,12 @@ export interface FrameworkConfig {
      * connects to the app; or IP addresses and ranges (`10.0.0.0/8`), `loopback`, `uniquelocal`.
      */
     trustedProxies: string[]
+    /**
+     * `TRUSTED_HOSTS`: more hosts whose links `route()` may make from the request (`APP_URL`'s
+     * host and subdomains, and `STATEFUL_DOMAINS`, always count). `*.example.com` takes the
+     * subdomains too. Other hosts get `APP_URL`.
+     */
+    trustedHosts: string[]
   }
   hashing: {
     /** `BCRYPT_ROUNDS`, default `12`: the bcrypt cost of new password hashes. */
@@ -232,6 +238,7 @@ const frameworkDefaults: {
     key: (env) => env.string('APP_KEY'),
     timezone: (env) => env.string('APP_TIMEZONE', 'UTC'),
     trustedProxies: (env) => env.list('TRUSTED_PROXIES', []),
+    trustedHosts: (env) => env.list('TRUSTED_HOSTS', []),
   },
   hashing: {
     rounds: (env) => env.integer('BCRYPT_ROUNDS', 12),
@@ -321,6 +328,14 @@ export async function loadConfig(
   if (app !== undefined) {
     const zoneProblem = timeZoneProblem(app.timezone)
     if (zoneProblem !== undefined) problems.push(`${zoneProblem} (config/app.ts)`)
+    if (
+      !Array.isArray(app.trustedHosts) ||
+      app.trustedHosts.some((host) => typeof host !== 'string')
+    ) {
+      problems.push(
+        `app.trustedHosts (TRUSTED_HOSTS) must be a list of hosts, like ['example.com', '*.example.com'], got ${JSON.stringify(app.trustedHosts)} (config/app.ts)`,
+      )
+    }
     if (!Array.isArray(app.trustedProxies)) {
       problems.push(
         `app.trustedProxies (TRUSTED_PROXIES) must be a list, got ${JSON.stringify(app.trustedProxies)} (config/app.ts)`,

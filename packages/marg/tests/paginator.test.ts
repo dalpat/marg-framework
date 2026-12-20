@@ -87,3 +87,17 @@ test('links: every page when there are few, else the start, a window and the end
     active: false,
   })
 })
+
+test('map() changes the items and keeps the rest; a spread shows no internal field', () => {
+  const page = new Paginator([1, 2], 30, 2, 9, location)
+  const mapped = page.map((item) => ({ id: item, double: item * 2 }))
+  expect(mapped.toJSON()).toEqual({
+    ...page.toJSON(),
+    data: [
+      { id: 1, double: 2 },
+      { id: 2, double: 4 },
+    ],
+  })
+  expect(mapped.nextPageUrl).toBe(page.nextPageUrl)
+  expect(Object.keys({ ...page })).toEqual(['data', 'total', 'perPage', 'currentPage'])
+})

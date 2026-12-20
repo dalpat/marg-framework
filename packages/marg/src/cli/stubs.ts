@@ -46,15 +46,56 @@ export class {{ class }} {
     return { id }
   }
 
-  /** PUT /api/{{ path }}/:{{ parameter }} */
+  /** PUT or PATCH /api/{{ path }}/:{{ parameter }} */
   update(@Param('{{ parameter }}') id: string) {
     return { id }
   }
 
-  /** DELETE /api/{{ path }}/:{{ parameter }} */
+  /** DELETE /api/{{ path }}/:{{ parameter }} (204: the answer has no body) */
   @HttpCode(204)
-  destroy(@Param('{{ parameter }}') id: string) {
+  destroy(@Param('{{ parameter }}') _id: string) {
+    // Delete it here.
+  }
+}
+`
+
+const resourceController = `import { HttpCode, Param } from '@nestjs/common'
+
+export class {{ class }} {
+  /** GET /api/{{ path }} */
+  index() {
+    return []
+  }
+
+  /** GET /api/{{ path }}/create: what a form for a new one needs (defaults, choices) */
+  create() {
+    return {}
+  }
+
+  /** POST /api/{{ path }} */
+  store() {
+    return {}
+  }
+
+  /** GET /api/{{ path }}/:{{ parameter }} */
+  show(@Param('{{ parameter }}') id: string) {
     return { id }
+  }
+
+  /** GET /api/{{ path }}/:{{ parameter }}/edit: what a form to change it needs (its values, choices) */
+  edit(@Param('{{ parameter }}') id: string) {
+    return { id }
+  }
+
+  /** PUT or PATCH /api/{{ path }}/:{{ parameter }} */
+  update(@Param('{{ parameter }}') id: string) {
+    return { id }
+  }
+
+  /** DELETE /api/{{ path }}/:{{ parameter }} (204: the answer has no body) */
+  @HttpCode(204)
+  destroy(@Param('{{ parameter }}') _id: string) {
+    // Delete it here.
   }
 }
 `
@@ -84,7 +125,7 @@ export class {{ class }} {
     return {{ variable }}
   }
 
-  /** PUT /api/{{ path }}/:{{ parameter }} ({{ updateRequest }} checks the policy) */
+  /** PUT or PATCH /api/{{ path }}/:{{ parameter }} ({{ updateRequest }} checks the policy) */
   async update(@Param('{{ parameter }}') id: string, request: {{ updateRequest }}) {
     const {{ variable }} = await {{ model }}.findOrFail(Number(id))
     return {{ variable }}.update(request.validated())
@@ -297,6 +338,7 @@ export const stubs = {
   'model.policy.stub': modelWithPolicy,
   'controller.stub': controller,
   'controller.api.stub': apiController,
+  'controller.resource.stub': resourceController,
   'controller.model.api.stub': modelApiController,
   'request.stub': request,
   'request.store.stub': storeRequest,

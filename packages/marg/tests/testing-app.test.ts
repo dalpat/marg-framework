@@ -6,6 +6,7 @@
 import { join } from 'node:path'
 import { Config, now } from '../src/core/index.js'
 import { DB } from '../src/db/index.js'
+import { route } from '../src/http/index.js'
 import { Log } from '../src/log/index.js'
 import { describe, expect, test } from '../src/testing/index.js'
 import PostSeeder from './fixtures/testing-app/database/seeders/PostSeeder.js'
@@ -23,6 +24,11 @@ async function failure(check: () => unknown): Promise<string> {
   }
   throw new Error('Expected the check to fail, but it passed.')
 }
+
+test('route() in a test gives the URL of the app under test, as the app does', async ({ app }) => {
+  expect(route('testing.link', { post: 5 })).toBe(`${app.url}/api/links/5`)
+  ;(await app.get('/api/links/5')).assertJsonPath('url', route('testing.link', { post: 5 }))
+})
 
 describe('each test gets its own app', () => {
   test('the first test leaves rows, cookies, cache and a moved clock behind', async ({ app }) => {

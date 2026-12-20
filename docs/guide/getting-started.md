@@ -74,7 +74,8 @@ marg make:model Post --all     # model, migration, factory, seeder, policy, requ
 marg migrate
 ```
 
-`make:controller --api` (and `--all`) prints the routes. Paste them into `routes/api.ts`.
+`make:controller --api` (and `--all`) prints one line, `Route.apiResource('/posts', PostController)`,
+and its import. Paste them into `routes/api.ts`.
 Then open `src/policies/PostPolicy.ts`: every rule says no until you say who may.
 
 ## Check your work

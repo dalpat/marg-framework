@@ -12,6 +12,7 @@ if (directory === undefined) throw new Error('Usage: node check-app.js <path to 
 
 const { checkAppParameters } = await import('../core/check-app.js')
 const { InjectionError } = await import('../core/injection.js')
+const { RouteError } = await import('../core/nest-routes.js')
 let exitCode = 0
 try {
   for (const warning of await checkAppParameters({ directory, extension: '.js' })) {
@@ -19,7 +20,7 @@ try {
   }
 } catch (error) {
   const message = error instanceof Error ? error.message : String(error)
-  if (error instanceof InjectionError) {
+  if (error instanceof InjectionError || error instanceof RouteError) {
     console.error(`\n${message}`)
     exitCode = 3
   } else {

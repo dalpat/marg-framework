@@ -12,6 +12,7 @@ import type { AppCode } from '../core/discovery.js'
 import { type RunningApp, startAppWith } from '../core/start-app.js'
 import { DatabaseManager } from '../db/manager.js'
 import type { AnyKysely } from '../db/schema.js'
+import { testAppUrlToken } from '../http/route-url.js'
 import { type LoggedLine, LogManager } from '../log/logger.js'
 import { camelCase } from '../orm/naming.js'
 import { findSeeder, runSeeder, type Seeder } from '../orm/seeder.js'
@@ -92,6 +93,8 @@ export class TestApp extends TestClient {
         clients: new Map(),
         secret: randomBytes(16).toString('hex'),
       }
+      // route() in the test gives this app's URL, as the app does in its answers.
+      facades.bind(testAppUrlToken, context.url)
       const runtime = facades.boundValue(authRuntimeToken) as AuthRuntime
       runtime.actingAs = actingAsHook(context)
       return new TestApp(context, app)

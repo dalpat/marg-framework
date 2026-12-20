@@ -58,6 +58,9 @@ export async function serve(appFolder: string, options: ServeOptions = {}) {
     { cwd: appFolder, stdio: ['ignore', 'pipe', 'inherit'] },
   )
   const app = new AppProcess(appFolder, options)
+  // routes/types.ts follows the route files (and the controllers' methods, for resources): Marg
+  // runs `route:types` after each compile. A changed file makes the compiler run again.
+  const routeTypes = new RouteTypes(appFolder)
 
   let restartTimer: NodeJS.Timeout | undefined
   let compiled = false
@@ -69,7 +72,10 @@ export async function serve(appFolder: string, options: ServeOptions = {}) {
     if (compileDone.test(text)) {
       compiled = true
       clearTimeout(restartTimer)
-      restartTimer = setTimeout(() => app.restart(), 200)
+      restartTimer = setTimeout(async () => {
+        // A new routes/types.ts makes the compiler run again: the app restarts after that one.
+        if (!(await routeTypes.run())) void app.restart()
+      }, 200)
     }
   })
 
@@ -97,6 +103,7 @@ export async function serve(appFolder: string, options: ServeOptions = {}) {
       unwatchFile(envFile)
       migrations.close()
       await databaseTypes.stop()
+      await routeTypes.stop()
       clearTimeout(restartTimer)
       compiler.kill()
       await app.shutdown()
@@ -246,6 +253,46 @@ class DatabaseTypes {
         this.again = false
         this.run()
       }
+    })
+  }
+
+  async stop() {
+    this.stopped = true
+    const child = this.running
+    if (child === undefined || child.exitCode !== null) return
+    await new Promise((done) => child.once('exit', done))
+  }
+}
+
+/**
+ * Runs `route:types` in its own process (so the route files are read fresh), from `dist/`, one
+ * run at a time. Gives true when it wrote a new routes/types.ts.
+ */
+class RouteTypes {
+  private runs: Promise<boolean> = Promise.resolve(false)
+  private running: ChildProcess | undefined
+  private stopped = false
+
+  constructor(private readonly appFolder: string) {}
+
+  run(): Promise<boolean> {
+    this.runs = this.runs.then(() => this.once())
+    return this.runs
+  }
+
+  private once(): Promise<boolean> {
+    if (this.stopped || !existsSync(join(this.appFolder, 'routes'))) return Promise.resolve(false)
+    const child = spawn(process.execPath, [join(import.meta.dirname, 'serve-route-types.js')], {
+      cwd: this.appFolder,
+      stdio: 'inherit',
+    })
+    this.running = child
+    return new Promise((done) => {
+      child.once('exit', (code) => {
+        this.running = undefined
+        done(code === 10)
+      })
+      child.once('error', () => done(false))
     })
   }
 

@@ -17,6 +17,7 @@ Route.group({ middleware: ['auth'] }, () => {
 
 Route.post('/remember', [ToolController, 'remember'])
 Route.get('/recall', [ToolController, 'recall'])
+Route.get('/links/:post', [ToolController, 'link']).name('testing.link')
 Route.get('/time', [ToolController, 'time'])
 Route.get('/log', [ToolController, 'log'])
 Route.get('/broken', [ToolController, 'broken'])

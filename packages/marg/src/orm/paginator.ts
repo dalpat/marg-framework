@@ -41,8 +41,32 @@ export class Paginator<Item> {
     readonly perPage: number,
     readonly currentPage: number,
     /** The request's URL. Without it (outside a request), links are relative: `/?page=2`. */
-    private readonly location: PageLocation = { origin: '', url: '/' },
-  ) {}
+    location: PageLocation = { origin: '', url: '/' },
+  ) {
+    this.#location = location
+  }
+
+  /** The request's URL (a private field: `{ ...page }` does not show it). */
+  readonly #location: PageLocation
+
+  /**
+   * The same page with each item changed, like Laravel's `through()`. The page numbers, URLs and
+   * links stay (a spread, `{ ...page, data }`, would lose them):
+   *
+   * ```ts
+   * const page = await Post.query().paginate(15)
+   * return page.map((post) => ({ id: post.id, title: post.title }))
+   * ```
+   */
+  map<Result>(change: (item: Item, index: number) => Result): Paginator<Result> {
+    return new Paginator(
+      this.data.map(change),
+      this.total,
+      this.perPage,
+      this.currentPage,
+      this.#location,
+    )
+  }
 
   /** The number of the last page (1 when there are no items). */
   get lastPage(): number {
@@ -66,15 +90,15 @@ export class Paginator<Item> {
 
   /** The URL without the query string, like `http://localhost:3000/api/posts`. */
   get path(): string {
-    return this.location.origin + this.location.url.split('?')[0]
+    return this.#location.origin + this.#location.url.split('?')[0]
   }
 
   /** The URL of a page; the request's other query values stay. */
   url(page: number): string {
-    const [path = '/', query = ''] = this.location.url.split('?')
+    const [path = '/', query = ''] = this.#location.url.split('?')
     const params = new URLSearchParams(query)
     params.set('page', String(page))
-    return `${this.location.origin}${path}?${params.toString()}`
+    return `${this.#location.origin}${path}?${params.toString()}`
   }
 
   /** The URL of the next page, or `null` on the last page. */

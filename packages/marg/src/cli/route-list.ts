@@ -14,7 +14,8 @@ export interface RouteListOptions {
 }
 
 /**
- * `marg route:list`: every route (method, path, web or api, controller method, middleware), sorted by path,
+ * `marg route:list`: every route (method, path, name, web or api, controller method, middleware),
+ * sorted by path,
  * like Laravel's. Returns the exit code.
  */
 export async function routeList(options: RouteListOptions): Promise<number> {
@@ -36,7 +37,7 @@ export async function routeList(options: RouteListOptions): Promise<number> {
   const shown = routes.filter(
     (route) =>
       (path === undefined || route.path.toLowerCase().includes(path)) &&
-      (method === undefined || route.method === method),
+      (method === undefined || route.method.split('|').includes(method)),
   )
 
   if (options.json === true) {
@@ -48,12 +49,15 @@ export async function routeList(options: RouteListOptions): Promise<number> {
     return 0
   }
   const bold = useColors(process.stdout)
+  // The Name column, when a route has a name.
+  const named = shown.some((route) => route.name !== undefined)
   log('')
   for (const line of renderTable(
-    ['Method', 'Path', 'Kind', 'Action', 'Middleware'],
+    ['Method', 'Path', ...(named ? ['Name'] : []), 'Kind', 'Action', 'Middleware'],
     shown.map((route) => [
       route.method,
       route.path,
+      ...(named ? [route.name ?? ''] : []),
       route.csrfExcept ? `${route.kind}, no CSRF` : route.kind,
       route.action,
       route.middleware.join(', '),

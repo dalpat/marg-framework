@@ -10,6 +10,7 @@ import {
 } from 'node:fs'
 import { basename, join, relative, resolve } from 'node:path'
 import { generateAppKey } from '../auth/app-key.js'
+import { renderRouteTypes, routeTypesFile } from '../core/route-types-text.js'
 import { withEnvValue } from './key.js'
 import { margPackageDirectory, margVersion, runsFromMargRepo } from './marg-package.js'
 
@@ -175,6 +176,8 @@ function removeAuthScaffold(appFolder: string, withFrontend: boolean) {
   if (existsSync(requests) && readdirSync(requests).length === 0)
     rmSync(requests, { recursive: true })
   writeFileSync(join(appFolder, 'routes/api.ts'), routesWithoutAuth)
+  // The named routes were the auth routes: none are left.
+  writeFileSync(join(appFolder, routeTypesFile), renderRouteTypes([]))
   if (withFrontend) {
     const page = join(appFolder, 'resources/js/App.tsx')
     writeFileSync(page, replaceExactly(readFileSync(page, 'utf8'), appPageWithoutAuth))

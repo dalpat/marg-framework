@@ -7,7 +7,8 @@ import { findViteConfig } from './dev.js'
 import { findTypeScriptCompiler, outputFolder } from './serve.js'
 
 /**
- * `marg build`: checks that `database/types.ts` matches the migrations (like a lock file check),
+ * `marg build`: checks that `database/types.ts` matches the migrations and `routes/types.ts` the
+ * route files (like a lock file check),
  * compiles the app to `dist/` with its TypeScript compiler, then saves the constructor types of
  * its classes (and the types of their method parameters, and the policy each model names in its
  * extends line) in `dist/bootstrap/cache/injection.json`. Production starts from that list and
@@ -24,6 +25,9 @@ export async function build(appFolder: string, log: (line: string) => void = con
   useTypeScriptSource()
   const { checkTypesForBuild } = await import('./database.js')
   await checkTypesForBuild(appFolder, log)
+  // And routes/types.ts must match the route files.
+  const { checkRouteTypesForBuild } = await import('./route-types.js')
+  await checkRouteTypesForBuild(appFolder, log)
 
   const typescriptCompiler = findTypeScriptCompiler(appFolder)
 

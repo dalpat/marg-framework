@@ -5,6 +5,7 @@ import { Model } from '../orm/model.js'
 import { hasParameterDecorator } from './form-requests.js'
 import type { MethodParameter, PreparedInjection } from './injection.js'
 import type { NeededType } from './injection-list.js'
+import { writtenMethod } from './nest-routes.js'
 
 /** What `checkControllerParameters` found. */
 export interface ControllerParameterProblems {
@@ -43,7 +44,7 @@ export async function checkControllerParameters(
   const warnings = new Set<string>()
   for (const method of routedMethods(routes)) {
     const { controller, action } = method
-    const running: unknown = controller.prototype[action]
+    const running: unknown = writtenMethod(controller.prototype[action])
     if (typeof running !== 'function' || !isAsWritten(running, action)) continue
 
     const parameters = await injection.methodParameters(controller, action)
@@ -51,11 +52,12 @@ export async function checkControllerParameters(
       const unfilled = Array.from({ length: running.length }, (_, index) => index).filter(
         (index) => !hasParameterDecorator(controller, action, index),
       )
+      // It might be a request class: skipping it would skip its checks. So the app stops.
       if (unfilled.length > 0) {
-        warnings.add(
+        problems.add(
           `${controller.name}.${action}: Marg cannot read its parameters, and no Nest decorator ` +
-            `fills number ${unfilled.map((index) => index + 1).join(', ')}: it will be undefined. ` +
-            'Export the class from a file in src/.',
+            `fills number ${unfilled.map((index) => index + 1).join(', ')}: it would be undefined. ` +
+            'Export the class from a file in src/, or give the parameter a Nest decorator.',
         )
       }
       continue

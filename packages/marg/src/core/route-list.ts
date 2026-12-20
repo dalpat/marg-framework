@@ -15,6 +15,7 @@ import { startFacadeRoot, stopFacadeRoot } from './facade.js'
 import { methodMiddleware } from './middleware-chain.js'
 import { readNestModules } from './nest-modules.js'
 import { applyRoutesToControllers, makeNestController } from './nest-routes.js'
+import { compareRoutePaths } from './route-conflicts.js'
 import { loadBootstrapFile } from './start-app.js'
 
 /** One route, as `marg route:list` shows it. */
@@ -23,6 +24,8 @@ export interface RouteListEntry {
   readonly method: string
   /** `/api/posts/:post` */
   readonly path: string
+  /** The route's name (`posts.show`), for `route()`; `undefined` when it has none. */
+  readonly name?: string
   /** `PostController.show` */
   readonly action: string
   /**
@@ -40,10 +43,12 @@ export interface RouteListEntry {
   readonly csrfExcept: boolean
 }
 
-const methodOrder = ['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS']
+const methodOrder = ['GET', 'HEAD', 'POST', 'PUT', 'PUT|PATCH', 'PATCH', 'DELETE', 'OPTIONS']
 
 /**
- * Every route of the app, the way Nest will register them: Marg applies the route files to the
+ * Every route of the app, sorted by path: from the left, a fixed segment comes before a
+ * parameter, and a parameter before a wildcard. Of two routes that can match one URL, the one
+ * listed first wins (the most specific). Every route of the app, the way Nest will register them: Marg applies the route files to the
  * controllers (as at start-up), then reads Nest's own route data from every controller (route
  * files, `@Get()`-style controllers in `src/http/controllers`, and controllers of the Nest modules
  * in `createApp({ imports })`). No database and no server are needed.
@@ -60,7 +65,12 @@ export async function listRoutes(code: AppCode): Promise<RouteListEntry[]> {
     const app = await loadBootstrapFile(join(code.directory, 'bootstrap', `app${code.extension}`))
     const routes = await loadRoutes(code)
     const appMiddleware = app.options.middleware ?? {}
-    applyRoutesToControllers(routes, appMiddleware)
+    const patchToo = applyRoutesToControllers(routes, appMiddleware)
+    const names = new Map<string, string>(
+      routes.flatMap((route) =>
+        route.name === undefined ? [] : [[`${route.method} ${route.path}`, route.name] as const],
+      ),
+    )
     const global = toMiddlewareUses(
       appMiddleware.global ?? [],
       'bootstrap/app.ts: middleware.global',
@@ -75,11 +85,28 @@ export async function listRoutes(code: AppCode): Promise<RouteListEntry[]> {
     const entries: RouteListEntry[] = []
     for (const controller of controllers) {
       makeNestController(controller)
-      entries.push(...controllerRoutes(controller, global, csrfExcept))
+      for (const entry of controllerRoutes(controller, global, csrfExcept)) {
+        const withName = (method: string) => {
+          const name = names.get(`${method.split('|')[0]} ${entry.path}`)
+          const { path, action, middleware, kind, csrfExcept } = entry
+          return {
+            method,
+            path,
+            ...(name === undefined ? {} : { name }),
+            action,
+            middleware,
+            kind,
+            csrfExcept,
+          }
+        }
+        // A resource's update(): Express sends PATCH to it too. One row, like Laravel's.
+        const both = entry.method === 'PUT' && patchToo.has(entry.path)
+        entries.push(withName(both ? 'PUT|PATCH' : entry.method))
+      }
     }
     return entries.sort(
       (a, b) =>
-        a.path.localeCompare(b.path) ||
+        compareRoutePaths(a.path, b.path) ||
         methodOrder.indexOf(a.method) - methodOrder.indexOf(b.method),
     )
   } finally {

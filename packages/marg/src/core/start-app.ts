@@ -38,6 +38,7 @@ import { DatabaseManager } from '../db/manager.js'
 import type { ConnectionSettings } from '../db/settings.js'
 import { type Middleware, type MiddlewareClass, toMiddlewareUses } from '../http/middleware.js'
 import type { ControllerClass } from '../http/route.js'
+import { NamedRoutes } from '../http/route-url.js'
 import { type Throttle, ThrottleRequests, throttleCounters } from '../http/throttle.js'
 import { LogManager } from '../log/logger.js'
 import { NestLogger } from '../log/nest-logger.js'
@@ -64,8 +65,15 @@ import { type FrontendMode, serveFrontend } from './frontend.js'
 import { type PreparedInjection, prepareInjection } from './injection.js'
 import { loadInjectionList } from './injection-list.js'
 import { CheckAuthBeforeGuards, RunMiddleware } from './middleware-chain.js'
-import { applyRoutesToControllers, makeNestController, routeMiddleware } from './nest-routes.js'
+import {
+  acceptPatchToo,
+  applyRoutesToControllers,
+  checkAllRouteConflicts,
+  makeNestController,
+  routeMiddleware,
+} from './nest-routes.js'
 import { trackRequests } from './request-context.js'
+import { TrustedHosts } from './trusted-hosts.js'
 
 export interface StartOptions {
   /** The port to listen on. Default: `Config.app.port` (`PORT` in `.env`, else 3000). Use 0 for any free port. */
@@ -241,12 +249,30 @@ async function bootApp(bootstrapFile: string, mode: BootMode, testing: TestingSt
     const controllers: ControllerClass[] = []
     const routes = http === undefined ? [] : await loadRoutes(code)
     const appMiddleware = app.options.middleware ?? {}
-    if (http !== undefined) {
-      applyRoutesToControllers(routes, appMiddleware)
+    let patchToo: ReadonlySet<string> = new Set()
+    if (http === undefined) {
+      // A command can use route() too: the route files are read for their names only. If they
+      // fail to load, only route() says so.
+      facades.bind(NamedRoutes, await namedRoutesForCommands(code))
+    } else {
+      // Two routes with one name stop start-up here.
+      facades.bind(NamedRoutes, new NamedRoutes(routes))
+      facades.bind(
+        TrustedHosts,
+        new TrustedHosts(
+          config.app.url,
+          sessions?.settings.statefulDomains ?? [],
+          config.app.trustedHosts,
+        ),
+      )
+      patchToo = applyRoutesToControllers(routes, appMiddleware)
       controllers.push(
         ...unique([...routes.map((route) => route.controller), ...(await findControllers(code))]),
       )
       for (const controller of controllers) makeNestController(controller)
+      // The most specific route wins (Nest registers them in that order): two equally specific
+      // routes that match the same URLs stop start-up.
+      checkAllRouteConflicts(routes, controllers)
     }
     const commandServices = mode.kind === 'console' ? mode.inject : []
     // Middleware: `global` runs for every controller method; the others are on the methods.
@@ -390,7 +416,9 @@ async function bootApp(bootstrapFile: string, mode: BootMode, testing: TestingSt
             // A command's output is its own: only Nest's warnings and errors are logged.
             logger: new QuietNestLogger(logger),
           })
-        : await NestFactory.create(module, new ExpressAdapter(), {
+        : await NestFactory.create(module, expressAdapter(patchToo), {
+            // The most specific route wins, whatever the order (Laravel Rust and Go).
+            routeResolutionStrategy: 'specificity',
             abortOnError: false,
             // Nest's own lines (and `new Logger('X')`) go through Marg's logger: one format.
             logger: http.logs === false ? false : new NestLogger(logger),
@@ -578,4 +606,22 @@ function modelNameFor(policyName: string) {
 
 function unique<Item>(items: readonly Item[]) {
   return [...new Set(items)]
+}
+
+/** Nest's Express adapter; a resource's update() also takes PATCH on its PUT paths. */
+function expressAdapter(patchToo: ReadonlySet<string>) {
+  const adapter = new ExpressAdapter()
+  acceptPatchToo(adapter, patchToo)
+  return adapter
+}
+
+/** The named routes, for `route()` in a command; or why the route files could not be read. */
+async function namedRoutesForCommands(code: AppCode): Promise<NamedRoutes | Error> {
+  try {
+    return new NamedRoutes(await loadRoutes(code))
+  } catch (error) {
+    return new Error(
+      `route() needs the route files, but they could not be read: ${(error as Error).message}`,
+    )
+  }
 }

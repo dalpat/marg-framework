@@ -24,6 +24,7 @@ this version, for you and for your AI agent. This guide is the friendly tour.
 ## Not built yet
 
 - Queues, mail, events, scheduler, file storage
-- Route model binding, `apiResource`
+- Route model binding
 
-Built since 0.1: your own middleware, rate limits (`Throttle`) and CORS (`config/cors.ts`).
+Built since 0.1: your own middleware, rate limits (`Throttle`) and CORS (`config/cors.ts`),
+resource routes (`Route.apiResource()`), named routes and `route()`.

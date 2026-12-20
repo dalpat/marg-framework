@@ -39,6 +39,7 @@ marg start                    # listens on PORT
 | `APP_TIMEZONE`         | default `UTC`: dates are stored as this time zone's wall time               |
 | `TRUSTED_PROXIES`      | your load balancer (see [Behind a proxy](#behind-a-proxy)); default none    |
 | `STATEFUL_DOMAINS`     | more sites whose `/api` requests use cookies (comma list)                   |
+| `TRUSTED_HOSTS`        | more hosts `route()` may use for links (comma list); `APP_URL`'s always     |
 | `CORS_ALLOWED_ORIGINS` | other sites whose pages may call `/api` (comma list); default every site    |
 | `DB_CONNECTION`        | `sqlite`, `pgsql`, `mysql`, `mariadb`                                       |
 | `DATABASE_URL`         | or `DB_HOST`, `DB_PORT`, `DB_DATABASE`, `DB_USERNAME`, `DB_PASSWORD`        |

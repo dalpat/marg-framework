@@ -63,10 +63,11 @@ export const builtInCommands: readonly BuiltInCommand[] = [
   },
   {
     name: 'make:controller',
-    usage: '<name> [--api] [--model=<model>]',
+    usage: '<name> [--resource | --api] [--model=<model>]',
     description: 'Create a controller in src/http/controllers',
     options: [
-      ['--api', 'index, store, show, update, destroy (prints the routes to add)'],
+      ['--resource', 'the 7 resource methods (prints the Route.resource line to add)'],
+      ['--api', 'index, store, show, update, destroy (prints the Route.apiResource line)'],
       ['--model=<model>', 'an API controller for the model (makes missing requests + policy)'],
       force,
     ],
@@ -172,6 +173,12 @@ export const builtInCommands: readonly BuiltInCommand[] = [
       ['--method=<method>', 'only this HTTP method'],
       ['--json', 'as JSON (for scripts and agents)'],
     ],
+  },
+  {
+    name: 'route:types',
+    usage: '[--check]',
+    description: 'Write routes/types.ts (the route names, for route())',
+    options: [['--check', 'write nothing; fail when the file does not match the routes']],
   },
   {
     name: 'auth:prune-tokens',

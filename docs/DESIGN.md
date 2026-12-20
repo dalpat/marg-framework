@@ -234,6 +234,48 @@ createApp({ middleware: { api: [Throttle.perMinute(60)] } })
 - **Cookies from other sites are off.** Other sites use Bearer tokens. `credentials: true` with
   `*` stops start-up.
 
+### Named routes and resources (decided 2026-12-20)
+
+Checked against Laravel PHP, Rust and Go.
+
+```ts
+// routes/api.ts
+Route.apiResource('/posts', PostController)            // 5 routes, named posts.index … posts.destroy
+Route.get('/user', [AuthController, 'user']).name('user')
+Route.group({ prefix: '/admin', name: 'admin.' }, () => { … })
+
+// anywhere
+route('posts.show', { post: 1 })   // → 'http://localhost:3000/api/posts/1'
+route('posts.shw', { post: 1 })    // ❌ editor error
+```
+
+- **Point at a route by name:** `.name('posts.show')`, and `route(name, params?)` from
+  `marg/http`. Names are **typed from a generated file**, `routes/types.ts`, the same pattern as
+  `database/types.ts`: committed, refreshed by `marg serve`/`marg dev`, written by
+  `marg route:types` (`--check`), checked by `marg build`, shipped by `marg new`. An app without
+  the file still type-checks. An unknown name, or a missing or wrong parameter, is an editor
+  error; at run time, a clear error. Extra parameters become the query string (like PHP).
+  Duplicate names stop start-up, naming both routes.
+- **URLs are absolute:** scheme and host from the current request (through `TRUSTED_PROXIES`),
+  `APP_URL` outside a request. `route(name, params, { absolute: false })` gives the path only.
+- **Group names:** `Route.group({ name: 'admin.' })` puts that text in front of every name
+  inside, exactly as written (PHP, Go). Groups nest.
+- **Resources:** `Route.resource(path, Controller)` makes routes only for the standard methods
+  the controller has (like Rust): index, create, store, show, edit, update, destroy.
+  `Route.apiResource()` leaves out create and edit (like PHP). Laravel's paths and names
+  (`GET /posts/:post/edit` → `posts.edit`); update takes PUT and PATCH. The parameter is the
+  singular of the last segment. `.only()`/`.except()` (typed), `.middleware()`, and groups apply.
+- **Nested:** `'/posts.comments'` → `/posts/:post/comments/:comment`, named `posts.comments.*`;
+  `.shallow()` and `.parameters({ posts: 'article' })`, like Laravel.
+- **Generators:** `make:controller --resource` (7 methods; create and edit give what a form
+  needs), `--api` (5). `make:model --all` and `-c` print one `Route.apiResource(...)` line.
+- `route()` uses the request's host only when it is trusted (`APP_URL`'s host and subdomains,
+  `STATEFUL_DOMAINS`, `TRUSTED_HOSTS`), else `APP_URL`; malformed hosts are never used. Like
+  Laravel's TrustHosts, but on by default.
+- The most specific route wins, whatever the order (fixed segment > parameter > wildcard), like
+  Laravel Rust and Go; two equally specific routes stop start-up, naming both.
+- **Not in this step:** signed URLs (with email verification later); route model binding is next.
+
 ---
 
 ## 7. Services: facades by default
@@ -902,9 +944,11 @@ These items moved here from steps 13 and 15.
 - Requests: `?page=` too big, `?tags[]=`, `GET /` without `text/html`
 - Models: `create()` on a relation not typed, `sync([1, 1])`, the factory that `make:factory` and
   `make:model -f` write stops type-checking once the table has a required foreign key
-- Policies: `denyAsNotFound()` still shows that a record exists
+- Policies: `denyAsNotFound()` still shows that a record exists; a policy's `deny('…')` message is
+  lost when a generated request uses `this.can(…)`
 - Routes: controllers that inherit a method share one route
-- CLI: `make:controller --model`, `make:policy UserPolicy`, WebSockets in `marg dev`, restarts that
+- CLI: `make:controller --model`, `make:controller Admin/UserController` (subfolders) is refused,
+  `make:policy UserPolicy`, WebSockets in `marg dev`, restarts that
   wait forever, SIGTERM skips shutdown, `marg dev`/`marg serve` keep a deleted source file's
   compiled file in `dist/` (it keeps working, then start-up names a file that is gone), `marg dev`
   keeps showing old type errors after it rewrites database/types.ts (gone after a restart)
@@ -958,6 +1002,9 @@ browser tests (like Dusk).
 
 ### Decided (moved from open questions)
 
+- Route order (2026-12-21): **the most specific route wins, whatever the order** (fixed segment > parameter > wildcard), like Laravel Rust and Go; **two equally specific routes stop start-up**, naming both (section 6).
+- Trusted hosts (2026-12-21): **`route()` uses the request's host only when it is trusted** (`APP_URL`'s host and subdomains, `STATEFUL_DOMAINS`, `TRUSTED_HOSTS`), else `APP_URL`; malformed hosts never; **on by default**, unlike Laravel's TrustHosts (section 6).
+- Named routes and resources (2026-12-20): **`.name()` and `route()` typed from a generated `routes/types.ts`** (committed, like `database/types.ts`), **absolute URLs** from the request or `APP_URL` (`{ absolute: false }` for a path), **group names as written**, **`Route.resource()`/`apiResource()` for the methods the controller has**, nested with `.shallow()` and `.parameters()` (section 6).
 - CSRF (2026-12-20): **checked before route middleware and controllers** for every stateful request except `GET`/`HEAD`/`OPTIONS`; **webhooks in `routes/api.ts` or `createApp({ csrf: { except } })`**, like Laravel PHP, Rust and Go; **no per-route opt-out** (section 13).
 - Throttle and CORS (2026-12-20): **a limit is a value** (`Throttle.perMinute(60)`, `.and()`, `.by()`, `.bucket()`, `.global()`), no named limiters, not on by default; **CORS on by default** for `api/*` from `config/cors.ts`, cookies from other sites off (section 6).
 - Next releases (2026-12-20): **v0.3 = the HTTP layer** (custom middleware, throttle and CORS, named routes and resources, route model binding, error handling), **v0.4 = first impression** (welcome page, docs website) (section 18).

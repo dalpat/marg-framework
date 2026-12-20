@@ -8,7 +8,11 @@ import { type AppCode, findControllers, findPolicies, loadRoutes } from './disco
 import { startFacadeRoot, stopFacadeRoot } from './facade.js'
 import { prepareInjection } from './injection.js'
 import { loadInjectionList } from './injection-list.js'
-import { applyRoutesToControllers } from './nest-routes.js'
+import {
+  applyRoutesToControllers,
+  checkAllRouteConflicts,
+  makeNestController,
+} from './nest-routes.js'
 import { loadBootstrapFile } from './start-app.js'
 
 /**
@@ -31,6 +35,8 @@ export async function checkAppParameters(code: AppCode): Promise<readonly string
       ...routes.map((route) => route.controller),
       ...(await findControllers(code)),
     ])
+    for (const controller of controllers) makeNestController(controller)
+    checkAllRouteConflicts(routes, controllers)
     const list = await loadInjectionList(code)
     const { policies } = await findPolicies(code, list)
     const { warnings } = await prepareInjection(

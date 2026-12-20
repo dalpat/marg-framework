@@ -1,7 +1,7 @@
-import { Query } from '@nestjs/common'
+import { Param, Query } from '@nestjs/common'
 import { Cache, RateLimiter } from 'marg/cache'
 import { now } from 'marg/core'
-import { TooManyRequestsException } from 'marg/http'
+import { route, TooManyRequestsException } from 'marg/http'
 import { Log } from 'marg/log'
 
 /** Endpoints that show what the test helpers change: cache, time, logs, errors. */
@@ -13,6 +13,11 @@ export class ToolController {
 
   async recall() {
     return { value: await Cache.get('remembered') }
+  }
+
+  /** The URL of this route, made by route() inside the request. */
+  link(@Param('post') post: string) {
+    return { url: route('testing.link', { post }) }
   }
 
   time() {

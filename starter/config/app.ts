@@ -16,4 +16,9 @@ export default defineConfig((env) => ({
    * (the client's IP, https). None by default. `*`: the proxy that connects to the app.
    */
   trustedProxies: env.list('TRUSTED_PROXIES', []),
+  /**
+   * More hosts whose links route() may build from the request (APP_URL's host and subdomains,
+   * and STATEFUL_DOMAINS, always count). Other hosts get APP_URL. `*.example.com`: subdomains.
+   */
+  trustedHosts: env.list('TRUSTED_HOSTS', []),
 }))

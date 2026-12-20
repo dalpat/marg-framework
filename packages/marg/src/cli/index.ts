@@ -211,7 +211,7 @@ export async function main(args: readonly string[]): Promise<number> {
       case 'make:command': {
         const [name] = values
         const allowed = {
-          'make:controller': ['--api', '--model'],
+          'make:controller': ['--api', '--resource', '--model'],
           'make:request': [],
           'make:middleware': [],
           'make:policy': ['--model'],
@@ -227,7 +227,12 @@ export async function main(args: readonly string[]): Promise<number> {
         const model = option('model')
         const withModel = model === undefined ? {} : { model }
         if (command === 'make:controller') {
-          make.makeController({ ...options, api: flags.includes('--api'), ...withModel })
+          make.makeController({
+            ...options,
+            api: flags.includes('--api'),
+            resource: flags.includes('--resource'),
+            ...withModel,
+          })
         }
         if (command === 'make:request') make.makeRequest(options)
         if (command === 'make:middleware') make.makeMiddleware(options)
@@ -261,6 +266,14 @@ export async function main(args: readonly string[]): Promise<number> {
           ...(path === undefined ? {} : { path }),
           ...(method === undefined ? {} : { method }),
         })
+      }
+      case 'route:types': {
+        const unknown = unknownFlags('--check')
+        if (values.length > 0 || unknown.length > 0) {
+          return usageError([...values, ...unknown], command)
+        }
+        const { routeTypes } = await import('./route-types.js')
+        return await routeTypes({ appFolder: process.cwd(), check: flags.includes('--check') })
       }
       case 'list': {
         if (rest.length > 0) return usageError(rest, command)

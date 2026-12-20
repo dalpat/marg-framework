@@ -8,7 +8,7 @@
     "build": "marg build",
     "start": "marg start",
     "test": "marg test",
-    "check": "biome check . && tsc --noEmit && tsc --noEmit --project tests && tsc --noEmit --project resources/js",
+    "check": "biome check . && marg db:types --check && marg route:types --check && tsc --noEmit && tsc --noEmit --project tests && tsc --noEmit --project resources/js",
     "check:fix": "biome check --write ."
   },
   "engines": {

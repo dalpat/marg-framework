@@ -92,10 +92,67 @@ const uncountable = new Set([
 export function plural(word: string): string {
   const lower = word.toLowerCase()
   if (lower === '' || uncountable.has(lower)) return word
-  const known = irregular[lower]
+  const known = Object.hasOwn(irregular, lower) ? irregular[lower] : undefined
   if (known !== undefined) return known
   if (/[^aeiou]y$/.test(lower)) return `${word.slice(0, -1)}ies`
   if (/(s|x|z|ch|sh)$/.test(lower)) return `${word}es`
   if (/[^aeiou]o$/.test(lower) && /(hero|potato|tomato|echo|veto)$/.test(lower)) return `${word}es`
   return `${word}s`
+}
+
+/** The singular word of each irregular plural: `people` → `person`. */
+const irregularSingular = new Map(Object.entries(irregular).map(([single, many]) => [many, single]))
+
+/** Plurals whose singular ends in -ie (not -y): `pies` → `pie`. */
+const ieWords = new Set([
+  'pies',
+  'ties',
+  'lies',
+  'dies',
+  'calories',
+  'rookies',
+  'selfies',
+  'smoothies',
+  'brownies',
+  'prairies',
+  'hippies',
+  'goalies',
+  'freebies',
+  'genies',
+  'birdies',
+  'aunties',
+  'hoodies',
+  'lingeries',
+])
+
+/**
+ * The singular of an English word, like Laravel's `Str::singular` (common words and rules). Only
+ * the last word of a snake_case name changes: `blog_posts` → `blog_post`.
+ */
+export function singular(word: string): string {
+  const words = word.split('_')
+  const last = words.pop() ?? ''
+  return [...words, singularWord(last)].join('_')
+}
+
+function singularWord(word: string): string {
+  const lower = word.toLowerCase()
+  if (lower === 'people' || lower === 'children') return irregularSingular.get(lower) ?? word
+  // An acronym: `APIs` → `API`.
+  if (/^[A-Z0-9]+s$/.test(word)) return word.slice(0, -1)
+  if (lower === '' || uncountable.has(lower) || /(us|is|ss)$/.test(lower)) return word
+  const known = irregularSingular.get(lower)
+  if (known !== undefined) return known
+  if (ieWords.has(lower)) return word.slice(0, -1)
+  if (/[^aeiou]ies$/.test(lower)) return `${word.slice(0, -3)}y`
+  if (/(cache|niche|ache|psyche|avalanche|moustache)s$/.test(lower)) return word.slice(0, -1)
+  if (
+    /(ss|x|ch|sh|zz)es$/.test(lower) ||
+    /(status|bus|campus|bonus|virus|alias|canvas|gas|lens|atlas)es$/.test(lower) ||
+    /(hero|potato|tomato|echo|veto)es$/.test(lower)
+  ) {
+    return word.slice(0, -2)
+  }
+  if (lower.endsWith('s')) return word.slice(0, -1)
+  return word
 }

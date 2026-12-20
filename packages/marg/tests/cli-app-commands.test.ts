@@ -360,7 +360,10 @@ describe('production', () => {
   test('after marg build, commands and route:list run from dist/ without the source parser', {
     timeout: 120_000,
   }, () => {
+    // The routes above replaced the starter's (and its names): routes/types.ts follows.
+    expect(marg('route:types').status).toBe(0)
     const build = marg('build')
+    expect(build.stderr).toBe('')
     expect(build.status).toBe(0)
 
     // A server with only what a deploy has: dist/, the database, .env and the packages.

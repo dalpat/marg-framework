@@ -13,6 +13,7 @@ import {
   type NewAppFrontend,
 } from '../src/cli/new-app.js'
 import { findTypeScriptCompiler } from '../src/cli/serve.js'
+import { renderRouteTypes } from '../src/core/route-types-file.js'
 
 let parentFolder: string | undefined
 
@@ -221,6 +222,8 @@ import { HelloController } from '../src/http/controllers/HelloController.js'
 
 Route.get('/hello', [HelloController, 'index'])
 `)
+  // No named routes left: routes/types.ts says so (the starter's names the auth routes).
+  expect(readFileSync(join(appFolder, 'routes/types.ts'), 'utf8')).toBe(renderRouteTypes([]))
   for (const file of [
     'src/models/User.ts',
     'config/session.ts',
@@ -277,7 +280,7 @@ describe('marg new --frontend', () => {
         start: 'marg start',
         test: 'marg test',
         check:
-          'biome check . && tsc --noEmit && tsc --noEmit --project tests && tsc --noEmit --project resources/js',
+          'biome check . && marg db:types --check && marg route:types --check && tsc --noEmit && tsc --noEmit --project tests && tsc --noEmit --project resources/js',
         'check:fix': 'biome check --write .',
       })
       for (const name of frontendPackages) {
@@ -305,7 +308,9 @@ describe('marg new --frontend', () => {
       auth === 'api',
     )
     const { scripts, dependencies, devDependencies } = packageJsonOf(appFolder)
-    expect(scripts.check).toBe('biome check . && tsc --noEmit && tsc --noEmit --project tests')
+    expect(scripts.check).toBe(
+      'biome check . && marg db:types --check && marg route:types --check && tsc --noEmit && tsc --noEmit --project tests',
+    )
     for (const name of frontendPackages) {
       expect(dependencies[name] ?? devDependencies[name], name).toBeUndefined()
     }

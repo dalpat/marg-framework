@@ -110,11 +110,7 @@ import type { User } from '../models/User.js'`)
       '',
       "  import { PostController } from '../src/http/controllers/PostController.js'",
       '',
-      "  Route.get('/posts', [PostController, 'index'])",
-      "  Route.post('/posts', [PostController, 'store'])",
-      "  Route.get('/posts/:post', [PostController, 'show'])",
-      "  Route.put('/posts/:post', [PostController, 'update'])",
-      "  Route.delete('/posts/:post', [PostController, 'destroy'])",
+      "  Route.apiResource('/posts', PostController)",
       '',
     ])
     expect(read('database/migrations/2026_12_10_090507_create_posts_table.ts')).toContain(
@@ -168,7 +164,7 @@ export class PostController {
     return post
   }
 
-  /** PUT /api/posts/:post (UpdatePostRequest checks the policy) */
+  /** PUT or PATCH /api/posts/:post (UpdatePostRequest checks the policy) */
   async update(@Param('post') id: string, request: UpdatePostRequest) {
     const post = await Post.findOrFail(Number(id))
     return post.update(request.validated())
@@ -191,6 +187,8 @@ export class PostController {
     expect(read('src/http/controllers/TagController.ts')).toBe(
       'export class TagController {\n  //\n}\n',
     )
+    // A plain controller has no resource methods yet: no route line (it would make no routes).
+    expect(output.join('\n')).not.toContain('Route.')
     expect(read('src/models/Tag.ts')).toContain("extends Model<'tags'> {")
   })
 
@@ -222,7 +220,69 @@ describe('make:controller, make:request, make:policy, make:test, make:command', 
     makeController({ appFolder, name: 'PhotoController', api: true, log })
     const photos = read('src/http/controllers/PhotoController.ts')
     expect(photos).toContain("  show(@Param('photo') id: string) {")
-    expect(output).toContain("  Route.put('/photos/:photo', [PhotoController, 'update'])")
+    expect(photos).toContain(
+      "  destroy(@Param('photo') _id: string) {\n    // Delete it here.\n  }",
+    )
+    expect(output).toContain("  Route.apiResource('/photos', PhotoController)")
+    expect(output.join('\n')).not.toContain('Route.put(')
+
+    output = []
+    makeController({ appFolder, name: 'VideoController', resource: true, log })
+    expect(
+      read('src/http/controllers/VideoController.ts'),
+    ).toBe(`import { HttpCode, Param } from '@nestjs/common'
+
+export class VideoController {
+  /** GET /api/videos */
+  index() {
+    return []
+  }
+
+  /** GET /api/videos/create: what a form for a new one needs (defaults, choices) */
+  create() {
+    return {}
+  }
+
+  /** POST /api/videos */
+  store() {
+    return {}
+  }
+
+  /** GET /api/videos/:video */
+  show(@Param('video') id: string) {
+    return { id }
+  }
+
+  /** GET /api/videos/:video/edit: what a form to change it needs (its values, choices) */
+  edit(@Param('video') id: string) {
+    return { id }
+  }
+
+  /** PUT or PATCH /api/videos/:video */
+  update(@Param('video') id: string) {
+    return { id }
+  }
+
+  /** DELETE /api/videos/:video (204: the answer has no body) */
+  @HttpCode(204)
+  destroy(@Param('video') _id: string) {
+    // Delete it here.
+  }
+}
+`)
+    expect(output).toEqual([
+      'Created src/http/controllers/VideoController.ts',
+      '',
+      'Add the routes to routes/api.ts:',
+      '',
+      "  import { VideoController } from '../src/http/controllers/VideoController.js'",
+      '',
+      "  Route.resource('/videos', VideoController)",
+      '',
+    ])
+    expect(() =>
+      makeController({ appFolder, name: 'XController', resource: true, api: true, log }),
+    ).toThrow('make:controller: use --resource (7 methods) or --api (5), not both.')
 
     makeModel({ appFolder, name: 'Comment', log })
     output = []
@@ -363,7 +423,7 @@ describe('stub:publish', () => {
     expect(publishStubs({ appFolder, log })).toBe(0)
     expect(readdirSync(join(appFolder, 'stubs')).sort()).toEqual(Object.keys(stubs).sort())
     expect(output).toEqual([
-      'Published 19 stubs to stubs/. The make: commands use them from now on.',
+      'Published 20 stubs to stubs/. The make: commands use them from now on.',
     ])
 
     writeFileSync(
@@ -378,7 +438,7 @@ describe('stub:publish', () => {
     // A second publish keeps the edited stub, unless --force.
     output = []
     publishStubs({ appFolder, log })
-    expect(output[1]).toBe('Kept 19 stubs that were there already (--force writes over them).')
+    expect(output[1]).toBe('Kept 20 stubs that were there already (--force writes over them).')
     expect(read('stubs/model.stub')).toContain('House style')
     publishStubs({ appFolder, force: true, log })
     expect(read('stubs/model.stub')).toBe(stubs['model.stub'])
@@ -399,14 +459,35 @@ describe('the marg command', () => {
       /^Created src\/models\/Tag\.ts\nCreated database\/migrations\/\d+_\d+_\d+_\d+_create_tags_table\.ts\nCreated database\/factories\/TagFactory\.ts\nCreated database\/seeders\/TagSeeder\.ts\nCreated src\/http\/controllers\/TagController\.ts\nWrote database\/types\.ts from the migrations\.\n$/,
     )
     const all = run('make:model', 'Post', '--all')
-    expect(all).toContain("Route.delete('/posts/:post', [PostController, 'destroy'])")
+    expect(all).toContain("  Route.apiResource('/posts', PostController)\n")
     expect(read('src/models/Post.ts')).toContain("extends Model<'posts', PostPolicy>")
     // make:model -m updates database/types.ts, so the models type-check at once.
     expect(read('database/types.ts')).toContain('export interface PostsTable {')
     expect(read('database/types.ts')).toContain('export interface TagsTable {')
 
     run('make:controller', 'PhotoController', '--api')
+    run('make:controller', 'VideoController', '--resource')
     run('make:controller', 'HomeController')
+    // The printed resource lines, in routes/api.ts: they type-check and the app starts with them.
+    const routes = join(appFolder, 'routes/api.ts')
+    writeFileSync(
+      routes,
+      `${read('routes/api.ts').replace(
+        "import { Route } from 'marg/http'\n",
+        "import { Route } from 'marg/http'\n" +
+          "import { PhotoController } from '../src/http/controllers/PhotoController.js'\n" +
+          "import { PostController } from '../src/http/controllers/PostController.js'\n" +
+          "import { VideoController } from '../src/http/controllers/VideoController.js'\n",
+      )}
+Route.apiResource('/posts', PostController)
+Route.apiResource('/photos', PhotoController)
+Route.resource('/videos', VideoController)
+`,
+    )
+    expect(run('route:types')).toBe('Wrote routes/types.ts from the routes.\n')
+    expect(read('routes/types.ts')).toContain(
+      "    'videos.edit': { path: '/api/videos/:video/edit'; parameters: 'video' }\n",
+    )
     run('make:request', 'ImportRequest')
     run('make:middleware', 'EnsureSubscribed')
     run('make:policy', 'ReportPolicy')

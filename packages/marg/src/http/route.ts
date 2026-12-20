@@ -1,4 +1,14 @@
 import { type CheckedMiddleware, type MiddlewareEntry, toMiddlewareUses } from './middleware.js'
+import {
+  type ApiResourceMethod,
+  editDistance,
+  parseResourcePath,
+  type ResourceKind,
+  type ResourceMethod,
+  resourceKinds,
+  resourceMethods,
+  resourceRoutes,
+} from './resource.js'
 
 export type HttpMethod = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE'
 
@@ -31,6 +41,10 @@ export interface RouteDefinition {
   readonly middleware: readonly MiddlewareEntry[]
   /** The route file it comes from (`api` or `web`), for the group middleware of `createApp()`. */
   readonly file?: 'api' | 'web'
+  /** Its name, for `route('posts.show', { post: 1 })`: from `.name()`, groups and resources. */
+  readonly name?: string
+  /** The resource that made it (`Route.apiResource('/posts')`), for error messages. */
+  readonly resource?: string
 }
 
 export interface RouteGroupOptions<
@@ -38,6 +52,8 @@ export interface RouteGroupOptions<
 > {
   /** Put this in front of every path in the group, for example `'/admin'`. */
   readonly prefix?: string
+  /** Put this in front of every route name in the group, exactly as written: `'admin.'`. */
+  readonly name?: string
   /** Middleware for every route in the group, for example `['auth', EnsureSubscribed]`. */
   readonly middleware?: NoInfer<CheckedMiddleware<TMiddleware>> & TMiddleware
 }
@@ -55,11 +71,84 @@ export interface PendingRoute {
   middleware<const TMiddleware extends readonly unknown[]>(
     ...middleware: NoInfer<CheckedMiddleware<TMiddleware>> & TMiddleware
   ): PendingRoute
+
+  /**
+   * Names the route, for `route('posts.show', { post: 1 })`. A group's `name` goes in front.
+   *
+   * ```ts
+   * Route.get('/posts/:post', [PostController, 'show']).name('posts.show')
+   * ```
+   */
+  name(name: string): PendingRoute
 }
 
-/** Routes being collected while Marg loads a route file. `undefined` when no route file is loading. */
-let collectedRoutes: RouteDefinition[] | undefined
-const groups: { readonly prefix?: string; readonly middleware?: readonly MiddlewareEntry[] }[] = []
+/** The last segment of a path: `'/admin/posts.comments'` → `'posts.comments'`. */
+type LastSegment<TPath extends string> = TPath extends `${string}/${infer Rest}`
+  ? LastSegment<Rest>
+  : TPath
+
+/** The parts of a resource name: `'posts.comments'` → `'posts' | 'comments'`. */
+type NameParts<TName extends string> = TName extends `${infer First}.${infer Rest}`
+  ? First | NameParts<Rest>
+  : TName
+
+/** The resources in a resource path, the keys of `.parameters()`: `'posts' | 'comments'`. */
+export type ResourceSegment<TPath extends string> = NameParts<LastSegment<TPath>>
+
+/** The standard methods (of `TAllowed`) that the controller has. */
+export type ResourceMethodOf<
+  TController extends ControllerClass,
+  TAllowed extends ResourceMethod,
+> = Extract<ControllerMethod<TController>, TAllowed>
+
+/** What `Route.resource()` and `Route.apiResource()` give: change the routes they make. */
+export interface PendingResource<TMethod extends string, TSegment extends string> {
+  /** Only these methods' routes: `.only(['index', 'show'])`. */
+  only(methods: readonly NoInfer<TMethod>[]): PendingResource<TMethod, TSegment>
+  /** All but these methods' routes: `.except(['destroy'])`. */
+  except(methods: readonly NoInfer<TMethod>[]): PendingResource<TMethod, TSegment>
+  /** Middleware for every route of the resource, as for one route. */
+  middleware<const TMiddleware extends readonly unknown[]>(
+    ...middleware: NoInfer<CheckedMiddleware<TMiddleware>> & TMiddleware
+  ): PendingResource<TMethod, TSegment>
+  /**
+   * A nested resource's show, edit, update and destroy routes leave out the parent:
+   * `/comments/:comment` (named `comments.show`) instead of `/posts/:post/comments/:comment`.
+   */
+  shallow(): PendingResource<TMethod, TSegment>
+  /** Renames route parameters, per resource: `.parameters({ posts: 'article' })`. */
+  parameters(
+    names: {
+      readonly [Segment in TSegment]?: string
+    },
+  ): PendingResource<TMethod, TSegment>
+}
+
+/** What a group adds to the routes inside it. */
+interface Group {
+  readonly prefix?: string
+  readonly name?: string
+  readonly middleware?: readonly MiddlewareEntry[]
+}
+
+/** A route, or a resource (its routes are made when the route file is done). */
+type CollectedRoute = RouteDefinition | (() => readonly RouteDefinition[])
+
+/**
+ * Routes being collected while Marg loads a route file: routes, and resources (made when the
+ * file is done, after `.only()` and the rest). `undefined` when no route file is loading.
+ */
+let collectedRoutes: CollectedRoute[] | undefined
+const groups: Group[] = []
+
+/** What the groups around a route add to it, now. */
+function fromGroups() {
+  return {
+    prefix: joinPaths(...groups.map((group) => group.prefix ?? '')),
+    name: groups.map((group) => group.name ?? '').join(''),
+    middleware: groups.flatMap((group) => group.middleware ?? []),
+  }
+}
 
 /** Checks middleware entries when the route file loads (TypeScript checks them before). */
 function checkMiddleware(entries: readonly unknown[]) {
@@ -77,19 +166,174 @@ function addRoute(
         'Define routes in routes/api.ts or routes/web.ts. Marg loads those files when the app starts.',
     )
   }
-  const [controller, name] = action
+  checkPath(`Route.${method.toLowerCase()}`, path)
+  const [controller, actionName] = action
+  const group = fromGroups()
   const route: { -readonly [Key in keyof RouteDefinition]: RouteDefinition[Key] } = {
     method,
-    path: joinPaths(...groups.map((group) => group.prefix ?? ''), path),
+    path: joinPaths(group.prefix, path),
     controller,
-    action: name,
-    middleware: groups.flatMap((group) => group.middleware ?? []),
+    action: actionName,
+    middleware: group.middleware,
   }
   collectedRoutes.push(route)
   const pending: PendingRoute = {
     middleware(...entries: readonly unknown[]) {
       checkMiddleware(entries)
       route.middleware = [...route.middleware, ...(entries as readonly MiddlewareEntry[])]
+      return pending
+    },
+    name(name: string) {
+      if (typeof name !== 'string' || name === '') {
+        throw new Error(
+          `Route.${method.toLowerCase()}('${path}').name('${String(name)}'): a route name can't be empty.`,
+        )
+      }
+      route.name = `${group.name}${name}`
+      return pending
+    },
+  }
+  return pending
+}
+
+/**
+ * Refuses path forms Express 5 does not take: `:year?` (an optional parameter is `{/:year}`).
+ */
+function checkPath(call: string, path: string) {
+  const optional = /([:*])([A-Za-z_$][\w$]*)\?/.exec(path)
+  if (optional !== null) {
+    const fixed = path.replace(/\/?([:*][A-Za-z_$][\w$]*)\?/g, '{/$1}')
+    throw new Error(
+      `${call}('${path}'): write an optional parameter as {/${optional[1]}${optional[2]}}: ` +
+        `${call}('${fixed}', …). route() leaves the part out without the parameter.`,
+    )
+  }
+}
+
+/** The method names of a class and its parents. */
+function methodNames(controller: ControllerClass) {
+  const names = new Set<string>()
+  for (
+    let prototype: object | null = controller.prototype;
+    prototype !== null && prototype !== Object.prototype;
+    prototype = Object.getPrototypeOf(prototype)
+  ) {
+    for (const name of Object.getOwnPropertyNames(prototype)) {
+      if (
+        name !== 'constructor' &&
+        typeof Object.getOwnPropertyDescriptor(prototype, name)?.value === 'function'
+      ) {
+        names.add(name)
+      }
+    }
+  }
+  return [...names]
+}
+
+/** `Route.resource()` and `Route.apiResource()`: routes for the standard methods the controller has. */
+function addResource(kind: ResourceKind, path: string, controller: ControllerClass) {
+  const call = `Route.${kind}('${path}'`
+  if (collectedRoutes === undefined) {
+    throw new Error(
+      `${call}) was called outside a route file. ` +
+        'Define routes in routes/api.ts or routes/web.ts. Marg loads those files when the app starts.',
+    )
+  }
+  const resource = parseResourcePath(path, `${call})`)
+  const group = fromGroups()
+  const has = (method: ResourceMethod) =>
+    typeof (controller.prototype as Record<string, unknown>)[method] === 'function'
+  const available: readonly ResourceMethod[] = resourceKinds[kind].filter(has)
+  // A method named almost like a missing one is a typo (`destory`): it would get no route.
+  for (const missing of resourceKinds[kind].filter((method) => !has(method))) {
+    const typo = methodNames(controller).find(
+      (name) =>
+        !(resourceMethods as readonly string[]).includes(name) &&
+        editDistance(name.toLowerCase(), missing) <= (missing.length > 5 ? 2 : 1),
+    )
+    if (typo !== undefined) {
+      throw new Error(
+        `${call}, ${controller.name}): ${controller.name} has ${typo}(). Did you mean ${missing}()? ` +
+          `Only the standard methods (${resourceKinds[kind].join(', ')}) get a route.`,
+      )
+    }
+  }
+  if (available.length === 0) {
+    throw new Error(
+      `${call}, ${controller.name}): ${controller.name} has none of the methods ` +
+        `${resourceKinds[kind].join(', ')}, so this makes no routes. Add them (\`marg make:controller ` +
+        `${controller.name} --${kind === 'resource' ? 'resource' : 'api'}\` writes them), or use Route.get() and the others.`,
+    )
+  }
+  let methods = available
+  let middleware: readonly MiddlewareEntry[] = []
+  const shape = { shallow: false, parameters: {} as Record<string, string> }
+
+  const checked = (step: string, list: readonly unknown[]) => {
+    if (!Array.isArray(list)) {
+      throw new Error(
+        `${call}, ${controller.name}).${step}() takes a list, like ['index', 'show'].`,
+      )
+    }
+    for (const method of list) {
+      if (!available.includes(method as ResourceMethod)) {
+        throw new Error(
+          `${call}, ${controller.name}).${step}(): '${String(method)}' is not one of its methods. ` +
+            `Use: ${available.join(', ')}.`,
+        )
+      }
+    }
+    return list as readonly ResourceMethod[]
+  }
+
+  collectedRoutes.push(() =>
+    resourceRoutes(resource, methods, shape).map((route) => ({
+      method: route.method,
+      path: joinPaths(group.prefix, route.path),
+      controller,
+      action: route.action,
+      middleware: [...group.middleware, ...middleware],
+      name: `${group.name}${route.name}`,
+      resource: `${call})`,
+    })),
+  )
+
+  const pending: PendingResource<string, string> = {
+    only(list) {
+      const only = checked('only', list)
+      methods = available.filter((method) => only.includes(method))
+      return pending
+    },
+    except(list) {
+      const except = checked('except', list)
+      methods = methods.filter((method) => !except.includes(method))
+      return pending
+    },
+    middleware(...entries: readonly unknown[]) {
+      checkMiddleware(entries)
+      middleware = [...middleware, ...(entries as readonly MiddlewareEntry[])]
+      return pending
+    },
+    shallow() {
+      shape.shallow = true
+      return pending
+    },
+    parameters(names) {
+      for (const [segment, name] of Object.entries(names)) {
+        if (!resource.segments.includes(segment)) {
+          throw new Error(
+            `${call}, ${controller.name}).parameters(): '${segment}' is not a part of '${resource.name}'. ` +
+              `Use: ${resource.segments.join(', ')}.`,
+          )
+        }
+        if (typeof name !== 'string' || !/^[A-Za-z_$][\w$]*$/.test(name)) {
+          throw new Error(
+            `${call}, ${controller.name}).parameters(): ${JSON.stringify(name)} can't be a parameter ` +
+              'name. Use letters, digits and _, like post_id.',
+          )
+        }
+        shape.parameters[segment] = name
+      }
       return pending
     },
   }
@@ -108,8 +352,10 @@ function addRoute(
  *   Route.delete('/posts/:post', [AdminPostController, 'destroy'])
  * })
  *
- * Route.get('/user', [UserController, 'show']).middleware('auth')
+ * Route.get('/user', [UserController, 'show']).middleware('auth').name('user')
  * Route.get('/admin', [AdminController, 'index']).middleware([EnsureRole, 'admin'])
+ *
+ * Route.apiResource('/photos', PhotoController) // index, store, show, update, destroy
  * ```
  */
 export const Route = {
@@ -148,13 +394,47 @@ export const Route = {
     return addRoute('DELETE', path, action)
   },
 
-  /** Share a path prefix and middleware between the routes defined inside `routes`. */
+  /**
+   * The seven routes of a resource controller, for the standard methods it has: index, create,
+   * store, show, edit, update (PUT and PATCH) and destroy. Named `posts.index` and so on.
+   *
+   * ```ts
+   * Route.resource('/posts', PostController)
+   * Route.resource('/posts.comments', CommentController).shallow() // nested
+   * ```
+   */
+  resource<const TPath extends string, TController extends ControllerClass>(
+    path: TPath,
+    controller: TController,
+  ): PendingResource<ResourceMethodOf<TController, ResourceMethod>, ResourceSegment<TPath>> {
+    return addResource('resource', path, controller)
+  },
+
+  /**
+   * Like `Route.resource()`, without `create` and `edit` (they show HTML forms): five routes for
+   * an API.
+   *
+   * ```ts
+   * Route.apiResource('/posts', PostController).except(['destroy'])
+   * ```
+   */
+  apiResource<const TPath extends string, TController extends ControllerClass>(
+    path: TPath,
+    controller: TController,
+  ): PendingResource<ResourceMethodOf<TController, ApiResourceMethod>, ResourceSegment<TPath>> {
+    return addResource('apiResource', path, controller)
+  },
+
+  /** Share a path prefix, a name prefix and middleware between the routes defined inside `routes`. */
   group<const TMiddleware extends readonly unknown[] = []>(
     options: RouteGroupOptions<TMiddleware>,
     routes: () => void,
   ) {
     checkMiddleware(options.middleware ?? [])
-    groups.push(options as { prefix?: string; middleware?: readonly MiddlewareEntry[] })
+    if (options.name !== undefined && typeof options.name !== 'string') {
+      throw new Error(`Route.group(): name must be text, like 'admin.'.`)
+    }
+    groups.push(options as Group)
     try {
       const result: unknown = routes()
       if (result instanceof Promise) {
@@ -174,15 +454,15 @@ export async function collectRoutes(loadRouteFile: () => Promise<unknown>) {
   if (collectedRoutes !== undefined) {
     throw new Error('Route files must be loaded one at a time.')
   }
-  const routes: RouteDefinition[] = []
-  collectedRoutes = routes
+  const collected: CollectedRoute[] = []
+  collectedRoutes = collected
   groups.length = 0
   try {
     await loadRouteFile()
   } finally {
     collectedRoutes = undefined
   }
-  return routes
+  return collected.flatMap((entry) => (typeof entry === 'function' ? entry() : [entry]))
 }
 
 /** Joins URL path parts: `joinPaths('/api', 'posts/', ':post')` is `'/api/posts/:post'`. */

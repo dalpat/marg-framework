@@ -22,19 +22,20 @@ They write the file in the right folder and never write over a file (`--force` d
 marg make:model Post --all          # model + migration, factory, seeder, policy, requests, controller
 marg make:model Post -mfsc          # pick: -m migration, -f factory, -s seeder, -c controller,
                                     #       -p policy, -R requests, --api
-marg make:controller PostController --api     # or --model=Post
+marg make:controller PostController --api     # or --resource (7 methods), --model=Post
 marg make:request StorePostRequest
 marg make:middleware EnsureSubscribed   # src/http/middleware: handle(request, next)
 marg make:policy PostPolicy --model=Post
 marg make:test PostTest             # --unit for tests/unit
-marg make:command PrunePosts        # the command posts:prune
+marg make:command PrunePosts        # the command posts:prune (--command=posts:sitemap to pick)
 marg make:migration create_posts_table
 marg make:seeder PostSeeder
 marg make:factory PostFactory
 marg stub:publish                   # copy the templates to stubs/; make: then uses yours
 ```
 
-Routes are never added for you: `make:controller --api` prints the lines for `routes/api.ts`.
+Routes are never added for you: `make:controller --api` prints the line for `routes/api.ts`
+(`Route.apiResource('/posts', PostController)`).
 
 ## Database
 
@@ -51,6 +52,7 @@ marg db:seed                  # DatabaseSeeder, or: marg db:seed PostSeeder
 
 ```bash
 marg route:list               # --path=posts, --method=GET, --json
+marg route:types              # routes/types.ts: the route names, for route() (--check)
 marg key:generate             # new APP_KEY (logs everyone out); --show prints one
 marg auth:prune-tokens        # delete expired API tokens (--hours=24)
 marg cache:clear              # or: marg cache:clear redis

@@ -111,16 +111,40 @@ test.each(['from the source', 'from the list marg build saved'])(
       expect(await send('GET', '/nest')).toEqual({ filter: 'undefined' })
       expect(await send('POST', '/nest')).toEqual({ title: 'Hello' })
 
-      // A class Marg can't read: a warning, the only one.
-      expect(await send('GET', '/api/unreadable')).toEqual({ id: 'undefined' })
-      expect(logged.match(/will be undefined/g)).toHaveLength(1)
-      expect(logged).toContain('UnreadableController.show: Marg cannot read its parameters')
+      expect(logged).not.toContain('will be undefined')
     } finally {
       errors.mockRestore()
       await app.close()
     }
   },
 )
+
+test('a method whose parameters Marg cannot read stops start-up (it might take a request class)', async () => {
+  const folder = mkdtempSync(join(import.meta.dirname, '.tmp-'))
+  folders.push(folder)
+  cpSync(join(fixtures, 'parameters-app'), folder, { recursive: true })
+  writeFileSync(
+    join(folder, 'routes/api.ts'),
+    `import { Route } from 'marg/http'
+
+/** Marg reads the classes in src/. It can't read this one. */
+class UnreadableController {
+  show(id: string) {
+    return { id: String(id) }
+  }
+}
+
+Route.get('/unreadable', [UnreadableController, 'show'])
+`,
+  )
+  const error = await startApp(join(folder, 'bootstrap/app.ts'), quietly).catch((e) => e)
+  expect(error).toBeInstanceOf(InjectionError)
+  expect(error.message).toContain(
+    'UnreadableController.show: Marg cannot read its parameters, and no Nest decorator fills ' +
+      'number 1: it would be undefined. Export the class from a file in src/, or give the ' +
+      'parameter a Nest decorator.',
+  )
+})
 
 test('marg build fails on them, so they do not wait for production', { timeout: 120_000 }, () => {
   const app = copyStarter(folders)

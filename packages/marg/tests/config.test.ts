@@ -36,6 +36,7 @@ test('Config reads every config file, with values from .env', () => {
     url: 'http://localhost:3000',
     timezone: 'UTC',
     trustedProxies: [],
+    trustedHosts: [],
   })
   expect(Config.services).toEqual({
     stripe: { key: 'sk_test_fixture', timeoutSeconds: 2.5, webhookSecret: undefined },
@@ -186,6 +187,7 @@ test("without config/app.ts, Marg's defaults apply", async () => {
       url: 'http://localhost:3000',
       timezone: 'UTC',
       trustedProxies: [],
+      trustedHosts: [],
     })
   } finally {
     await defaults.close()

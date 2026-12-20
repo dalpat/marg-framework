@@ -5,6 +5,7 @@
  */
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join, relative } from 'node:path'
+import { resourceParameter } from '../http/resource.js'
 import { camelCase, snakeCase, tableForClass } from '../orm/naming.js'
 import { renderStub, type StubName, sortImports } from './stubs.js'
 
@@ -107,7 +108,9 @@ export function makeModel(options: MakeModelOptions): string[] {
   }
 
   const written = writeFiles(options, files)
-  if (api) printRoutes(log, controller)
+  // A plain controller (-c without --api) has no resource methods yet: a resource line would
+  // make no routes.
+  if (api) printRoutes(log, controller, 'apiResource')
   return written
 }
 
@@ -132,14 +135,17 @@ export interface MakeControllerOptions extends MakeOptions {
   readonly name: string
   /** `--api`: index, store, show, update and destroy. */
   readonly api?: boolean
+  /** `--resource`: the seven resource methods (index, create, store, show, edit, update, destroy). */
+  readonly resource?: boolean
   /** `--model=Post`: an API controller for this model (with its requests and policy). */
   readonly model?: string
 }
 
 /**
- * `marg make:controller PostController`: a plain class in `src/http/controllers/`. `--api` adds
- * the five API methods; `--model=Post` makes them use the model, its request classes and its
- * policy (made too when they are missing). Prints the route lines to add to `routes/api.ts`.
+ * `marg make:controller PostController`: a plain class in `src/http/controllers/`. `--resource`
+ * adds the seven resource methods, `--api` the five API methods; `--model=Post` makes the API
+ * methods use the model, its request classes and its policy (made too when they are missing).
+ * Prints the `Route.resource()` or `Route.apiResource()` line to add to `routes/api.ts`.
  */
 export function makeController(options: MakeControllerOptions): string[] {
   const log = options.log ?? console.log
@@ -147,18 +153,29 @@ export function makeController(options: MakeControllerOptions): string[] {
   const controller = className(options.name, 'make:controller', 'PostController')
   const file = join('src', 'http', 'controllers', `${controller}.ts`)
   const files: PlannedFile[] = []
+  if (options.resource === true && options.api === true) {
+    throw new Error('make:controller: use --resource (7 methods) or --api (5), not both.')
+  }
+  if (options.resource === true && options.model !== undefined) {
+    throw new Error(
+      'make:controller: --model makes an API controller (5 methods, with --api routes). Leave out --resource.',
+    )
+  }
 
   if (options.model === undefined) {
+    const stub: StubName =
+      options.resource === true
+        ? 'controller.resource.stub'
+        : options.api === true
+          ? 'controller.api.stub'
+          : 'controller.stub'
     files.push({
       file,
-      text: renderStub(
-        options.appFolder,
-        options.api === true ? 'controller.api.stub' : 'controller.stub',
-        { class: controller, ...routeNames(controller) },
-      ),
+      text: renderStub(options.appFolder, stub, { class: controller, ...routeNames(controller) }),
     })
     const written = writeFiles(options, files)
-    if (options.api === true) printRoutes(log, controller)
+    if (options.resource === true) printRoutes(log, controller, 'resource')
+    if (options.api === true) printRoutes(log, controller, 'apiResource')
     return written
   }
 
@@ -195,31 +212,31 @@ export function makeController(options: MakeControllerOptions): string[] {
   })
   const written = writeFiles(options, files)
   linkPolicy(options.appFolder, model, names.policy, log)
-  printRoutes(log, controller)
+  printRoutes(log, controller, 'apiResource')
   return written
 }
 
 /** `PostController` → the path `posts` and the route parameter `post`. */
 function routeNames(className: string) {
   const base = className.replace(/Controller$/, '') || className
-  return { path: tableForClass(base).replaceAll('_', '-'), parameter: lowerFirst(base) }
+  const path = tableForClass(base).replaceAll('_', '-')
+  // The parameter Route.resource() gives the path, so the controller and the route agree.
+  return { path, parameter: resourceParameter(path) }
 }
 
-/** Prints the routes of an API controller, to add to `routes/api.ts`. */
-function printRoutes(log: (line: string) => void, controller: string) {
-  const { path, parameter } = routeNames(controller)
-  const action = (method: string, url: string, name: string) =>
-    `  Route.${method}('${url}', [${controller}, '${name}'])`
+/** Prints the resource line of a controller (and its import), to add to `routes/api.ts`. */
+function printRoutes(
+  log: (line: string) => void,
+  controller: string,
+  kind: 'resource' | 'apiResource',
+) {
+  const { path } = routeNames(controller)
   log('')
   log('Add the routes to routes/api.ts:')
   log('')
   log(`  import { ${controller} } from '../src/http/controllers/${controller}.js'`)
   log('')
-  log(action('get', `/${path}`, 'index'))
-  log(action('post', `/${path}`, 'store'))
-  log(action('get', `/${path}/:${parameter}`, 'show'))
-  log(action('put', `/${path}/:${parameter}`, 'update'))
-  log(action('delete', `/${path}/:${parameter}`, 'destroy'))
+  log(`  Route.${kind}('/${path}', ${controller})`)
   log('')
 }
 

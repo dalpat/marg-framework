@@ -83,6 +83,7 @@ const posts = await Post.query().where('published', true).with('user').latest().
 const post = await Post.findOrFail(id) // missing: 404
 const maybe = await Post.find(id) // or null
 const page = await Post.query().paginate(15) // reads ?page=
+return page.map((post) => ({ id: post.id, title: post.title })) // keeps lastPage, links, URLs
 ```
 
 Also: `all`, `first`, `firstWhere`, `orWhere`, `whereIn`, `whereNull`, `orderBy`, `count`,

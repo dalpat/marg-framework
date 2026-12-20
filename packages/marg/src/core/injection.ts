@@ -17,6 +17,7 @@ import {
   type ParameterRecord,
 } from './injection-list.js'
 import { readNestModules } from './nest-modules.js'
+import { isMargWrapper } from './nest-routes.js'
 
 /** Any class. */
 type AnyClass = Type
@@ -189,8 +190,10 @@ class AppClasses {
       typeof current === 'function' && current !== Function.prototype;
       current = Object.getPrototypeOf(current)
     ) {
-      const prototype = (current as AnyClass).prototype as object | undefined
+      const prototype = (current as AnyClass).prototype as Record<string, unknown> | undefined
       if (prototype === undefined || !Object.hasOwn(prototype, method)) continue
+      // Marg's wrapper for an inherited routed method: the parameters are the parent's.
+      if (isMargWrapper(prototype[method])) continue
       for (const record of this.methodsByName.get((current as AnyClass).name) ?? []) {
         if (record.method !== method) continue
         const loaded = await this.loadFromFile(record.file, record.exportName)

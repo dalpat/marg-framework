@@ -17,6 +17,10 @@ export interface CurrentRequest {
   readonly url: string
   /** The scheme and host, like `http://localhost:3000`. */
   readonly origin: string
+  /** The scheme, `http` or `https` (`X-Forwarded-Proto` from a trusted proxy). */
+  readonly scheme: string
+  /** The host and port, like `localhost:3000` (`X-Forwarded-Host` from a trusted proxy). */
+  readonly host: string
   /** The request itself (Express's), where the current user is kept as `request.user`. */
   readonly request: { user?: unknown }
 }
@@ -77,6 +81,8 @@ export function trackRequests(
       path: request.path ?? '/',
       url: request.originalUrl ?? request.url ?? request.path ?? '/',
       origin: `${request.protocol ?? 'http'}://${host}`,
+      scheme: request.protocol ?? 'http',
+      host,
       request,
     },
     next,

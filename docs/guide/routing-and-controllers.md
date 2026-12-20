@@ -21,9 +21,108 @@ Route.group({ middleware: ['auth'] }, () => {
 
 - Verbs: `get`, `post`, `put`, `patch`, `delete`.
 - `[PostController, 'index']` is type-checked: a wrong method name is a TypeScript error.
-- Groups share a prefix and middleware: `Route.group({ prefix: '/admin', middleware: ['auth'] }, …)`.
+- Groups share a prefix, a name prefix and middleware:
+  `Route.group({ prefix: '/admin', name: 'admin.', middleware: ['auth'] }, …)`. Groups nest.
 - One route: `Route.get('/me', [UserController, 'show']).middleware('auth')`.
 - `routes/web.ts` (optional): no `/api` prefix, always uses cookie sessions.
+- An optional parameter is a part in braces: `Route.get('/reports{/:year}', …)` takes `/reports`
+  and `/reports/2026` (`:year?` is refused: Express 5 does not take it). `route('reports')` leaves
+  the part out; `route('reports', { year: 2026 })` fills it.
+- Every `@Param('x')` of a routed method must be a parameter of each of its paths, or the app
+  does not start (it would be `undefined`).
+
+### Which route wins
+
+The most specific route wins, whatever the order you write the routes in, like Laravel Rust and
+Go. From the left, the first segment where two paths differ decides: a fixed segment beats a
+parameter, and a parameter beats a wildcard (`*path`).
+
+```ts
+Route.get('/posts/:post', [PostController, 'show'])
+Route.get('/posts/featured', [PostController, 'featured']) // /posts/featured comes here
+Route.get('/files/*path', [FileController, 'any']) // /files/a/b
+Route.get('/files/:file', [FileController, 'one']) // /files/a
+```
+
+This holds across controllers and across `routes/api.ts` and `routes/web.ts`. Two routes that are
+equally specific and can match the same URL (`/posts/:post` and `/posts/:slug`, same method) stop
+start-up, naming both. Controllers with Nest's own `@Get()` decorators count too. Controllers of
+Nest modules in `createApp({ imports })` are ordered the same way, but not checked for this.
+
+## Resource routes
+
+One line gives a controller its standard routes, like Laravel:
+
+```ts
+Route.apiResource('/posts', PostController) // an API: no create and edit
+Route.resource('/photos', PhotoController) // all seven
+```
+
+| Method     | Path                | Method of the controller | Name           |
+| ---------- | ------------------- | ------------------------ | -------------- |
+| GET        | `/posts`            | `index`                  | `posts.index`  |
+| GET        | `/posts/create`     | `create` (not API)       | `posts.create` |
+| POST       | `/posts`            | `store`                  | `posts.store`  |
+| GET        | `/posts/:post`      | `show`                   | `posts.show`   |
+| GET        | `/posts/:post/edit` | `edit` (not API)         | `posts.edit`   |
+| PUT, PATCH | `/posts/:post`      | `update`                 | `posts.update` |
+
+A resource needs at least one of these methods (a typo like `destory()` is an error too).
+| DELETE | `/posts/:post` | `destroy` | `posts.destroy` |
+
+- Only the methods the controller has get a route. Add `destroy()` later, and its route is there.
+- The parameter is the singular of the path: `/posts` → `:post`, `/blog-posts` → `:blogPost`.
+- `.only(['index', 'show'])` and `.except(['destroy'])` (type-checked against the controller).
+- `.middleware('auth')` applies to all of its routes. Groups apply too (prefix, name, middleware).
+- Nested: `Route.apiResource('/posts.comments', CommentController)` →
+  `/posts/:post/comments/:comment`, named `posts.comments.index` and so on. `.shallow()` makes
+  show, update and destroy `/comments/:comment` (named `comments.show`).
+- `.parameters({ posts: 'article' })` renames a parameter (then use `@Param('article')`).
+- Two resources with one name (`/posts` in `api.ts` and in `web.ts`): put one in
+  `Route.group({ name: 'api.' }, …)`.
+- `marg make:controller PhotoController --resource` (or `--api`) writes the methods and prints the
+  line.
+
+## Named routes and `route()`
+
+Name a route, then make its URL anywhere with `route()`:
+
+```ts
+// routes/api.ts
+Route.get('/user', [AuthController, 'user']).name('user')
+
+// anywhere (a controller, a command, a test)
+import { route } from 'marg/http'
+
+route('posts.show', { post: 1 }) // 'http://localhost:3000/api/posts/1'
+route('posts.index', { page: 2 }) // 'http://localhost:3000/api/posts?page=2'
+route('posts.show', { post: 1 }, { absolute: false }) // '/api/posts/1'
+```
+
+- URLs are absolute: the scheme and host come from the request when its host is trusted (see
+  below), else from `APP_URL`; outside a request (a command), `APP_URL`; in a test, the URL of
+  the app under test (so `assertJsonPath('url', route(…))` matches).
+- Parameters the path does not use become the query string. Values are text, numbers or booleans
+  (lists of them in the query): pass `post.id`, not the model. `.` and `..` are encoded (`%2E`).
+- Optional parts (`{/:year}`) are left out when the parameter is missing.
+- Typed: a wrong name, or a missing or wrong parameter, is a TypeScript error. The names come
+  from `routes/types.ts`, which `marg serve` and `marg dev` keep up to date (run
+  `marg route:types` yourself otherwise). Commit it. `marg build` stops when it is out of date.
+- At run time, an unknown name or a missing parameter is an error that says which. Two routes
+  with one name stop the app at start-up.
+
+### Trusted hosts
+
+Any client can send any `Host` header. So `route()` uses the request's host only when it is
+trusted, like Laravel's TrustHosts, but on by default:
+
+- `APP_URL`'s host and its subdomains (any port). With a local `APP_URL` (`localhost`,
+  `127.0.0.1`): every local host, any port (`marg dev`, tests on a free port).
+- `STATEFUL_DOMAINS` hosts, and `TRUSTED_HOSTS` (`.env`, a comma list; `*.example.com` takes the
+  subdomains).
+
+Other hosts, and malformed ones (with `@`, `/`, `?`, spaces, a bad port), get `APP_URL`. The
+request itself is still answered. A trusted proxy's `X-Forwarded-Host` goes through the same check.
 
 See every route:
 
@@ -31,7 +130,9 @@ See every route:
 marg route:list                 # also --path=posts, --method=GET, --json
 ```
 
-Its `Kind` column says `web` (cookies + CSRF) or `api` (Bearer tokens; cookies + CSRF only from
+A `Name` column shows route names (when a route has one); a resource's update shows as
+`PUT|PATCH`. Routes are listed so that, of two that can match one URL, the winner comes first
+(`/posts/create` before `/posts/:post`). The `Kind` column says `web` (cookies + CSRF) or `api` (Bearer tokens; cookies + CSRF only from
 your own frontend), and `no CSRF` for paths in `csrf.except`. Webhooks:
 [Auth: Webhooks](auth-and-policies.md#webhooks).
 
@@ -349,8 +450,11 @@ export class PostController {
 }
 ```
 
+- Shape a page of results with `page.map(post => ({ … }))`: the page numbers, `links` and the
+  next and previous URLs stay. (`{ ...page, data }` loses them.)
 - Make one: `marg make:controller PostController` (`--api` for the five REST methods,
-  `--model=Post` for a full API controller with requests and a policy).
+  `--resource` for all seven, `--model=Post` for a full API controller with requests and a
+  policy). `create` and `edit` give what a form needs (an API has no HTML forms to show).
 - Extending `Controller` from `marg/http` is optional.
 - Route parameters: Nest's `@Param('post')`. `@Query()` and `@Body()` work too.
 - Status codes: `POST` answers 201, the rest 200. Change it with Nest's `@HttpCode(204)`.
