@@ -24,4 +24,4 @@ this version, for you and for your AI agent. This guide is the friendly tour.
 ## Not in 0.1 yet
 
 - Queues, mail, events, scheduler, file storage
-- Route model binding, `apiResource`, custom middleware, CORS settings
+- Route model binding, `apiResource`, CORS settings

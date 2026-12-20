@@ -205,6 +205,7 @@ export async function main(args: readonly string[]): Promise<number> {
       }
       case 'make:controller':
       case 'make:request':
+      case 'make:middleware':
       case 'make:policy':
       case 'make:test':
       case 'make:command': {
@@ -212,6 +213,7 @@ export async function main(args: readonly string[]): Promise<number> {
         const allowed = {
           'make:controller': ['--api', '--model'],
           'make:request': [],
+          'make:middleware': [],
           'make:policy': ['--model'],
           'make:test': ['--unit'],
           'make:command': ['--command'],
@@ -228,6 +230,7 @@ export async function main(args: readonly string[]): Promise<number> {
           make.makeController({ ...options, api: flags.includes('--api'), ...withModel })
         }
         if (command === 'make:request') make.makeRequest(options)
+        if (command === 'make:middleware') make.makeMiddleware(options)
         if (command === 'make:policy') make.makePolicy({ ...options, ...withModel })
         if (command === 'make:test') make.makeTest({ ...options, unit: flags.includes('--unit') })
         if (command === 'make:command') {

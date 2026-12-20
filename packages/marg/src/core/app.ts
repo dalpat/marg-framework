@@ -1,6 +1,11 @@
 import type { ModuleMetadata } from '@nestjs/common'
 import type { AuthorizationOptions } from '../auth/authorizer.js'
 import type { AuthOptions } from '../auth/current-user.js'
+import {
+  type CheckedMiddleware,
+  type MiddlewareEntry,
+  toMiddlewareUses,
+} from '../http/middleware.js'
 
 /** Anything Nest accepts in a module's `imports`: a module class, a dynamic module, … */
 export type NestModuleImport = NonNullable<ModuleMetadata['imports']>[number]
@@ -23,6 +28,33 @@ export interface AppOptions {
    * before every policy, like Laravel's `Gate::before` (for example, for a super-admin).
    */
   readonly authorization?: AuthorizationOptions
+
+  /**
+   * Middleware for many routes at once, run before a route's own (see `AppMiddleware`):
+   * `middleware: { global: [LogRequests], api: [EnsureJson] }`.
+   */
+  readonly middleware?: AppMiddleware
+}
+
+/**
+ * Middleware for many routes, like Laravel's `withMiddleware()`. Each list runs in the order
+ * written: `global`, then the route file's group (`api` or `web`), then `Route.group()`'s, then
+ * the route's own `.middleware(…)`.
+ */
+export interface AppMiddleware<
+  TGlobal extends readonly unknown[] = readonly MiddlewareEntry[],
+  TApi extends readonly unknown[] = readonly MiddlewareEntry[],
+  TWeb extends readonly unknown[] = readonly MiddlewareEntry[],
+> {
+  /**
+   * Every request a controller answers: routes from route files, and Nest's own `@Controller()`
+   * classes. Not requests no route matches (404), nor files from `public/`.
+   */
+  readonly global?: NoInfer<CheckedMiddleware<TGlobal>> & TGlobal
+  /** The routes of `routes/api.ts`. */
+  readonly api?: NoInfer<CheckedMiddleware<TApi>> & TApi
+  /** The routes of `routes/web.ts`. */
+  readonly web?: NoInfer<CheckedMiddleware<TWeb>> & TWeb
 }
 
 const margApp = Symbol.for('marg.app')
@@ -43,7 +75,17 @@ export interface MargApp {
  * export default createApp()
  * ```
  */
-export function createApp(options: AppOptions = {}): MargApp {
+export function createApp<
+  const TGlobal extends readonly unknown[] = [],
+  const TApi extends readonly unknown[] = [],
+  const TWeb extends readonly unknown[] = [],
+>(
+  options: AppOptions & { readonly middleware?: AppMiddleware<TGlobal, TApi, TWeb> } = {},
+): MargApp {
+  const middleware = options.middleware ?? {}
+  for (const list of ['global', 'api', 'web'] as const) {
+    toMiddlewareUses(middleware[list] ?? [], `bootstrap/app.ts: middleware.${list}`)
+  }
   return { [margApp]: true, options }
 }
 

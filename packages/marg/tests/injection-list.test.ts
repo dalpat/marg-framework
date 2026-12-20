@@ -167,6 +167,49 @@ test('marg build also saves method parameter types and policy links: request cla
   }
 })
 
+test('marg build saves the constructor types of middleware: injection works without the parser', async () => {
+  const folder = mkdtempSync(join(import.meta.dirname, '.tmp-'))
+  folders.push(folder)
+  cpSync(join(import.meta.dirname, 'fixtures/middleware-app'), folder, { recursive: true })
+  const code = { directory: folder, extension: '.ts' }
+
+  const list = JSON.parse(readFileSync(saveInjectionList(code), 'utf8'))
+  expect(list.classes).toContainEqual({
+    file: 'src/http/middleware/EnsureSubscribed.ts',
+    className: 'EnsureSubscribed',
+    exportName: 'EnsureSubscribed',
+    parameters: [
+      { name: 'billing', file: 'src/services/BillingService.ts', exportName: 'BillingService' },
+    ],
+  })
+
+  vi.resetModules()
+  vi.doMock('oxc-parser', () => {
+    throw new Error('oxc-parser must not be loaded')
+  })
+  vi.doMock('../src/core/read-source.js', () => {
+    throw new Error('the source reader must not be loaded')
+  })
+  const { startApp } = await import('../src/core/start-app.js')
+  const app = await startApp(join(folder, 'bootstrap/app.ts'), { port: 0, logs: false })
+  try {
+    const free = await fetch(`${app.url}/api/reports`, { headers: { 'X-User': 'Ada' } })
+    expect(free.status).toBe(402)
+    const pro = await fetch(`${app.url}/api/reports`, {
+      headers: { 'X-User': 'Ada', 'X-Plan': 'pro' },
+    })
+    expect(pro.status).toBe(200)
+    // Trace gets its Visits service, and the global, group and route middleware run in order.
+    const trace = await fetch(`${app.url}/api/trace`)
+    expect(await trace.json()).toEqual({ trace: ['global', 'api', 'route'] })
+    expect(trace.headers.get('x-after')).toBe('route,api,global')
+  } finally {
+    await app.close()
+    vi.doUnmock('oxc-parser')
+    vi.doUnmock('../src/core/read-source.js')
+  }
+})
+
 const servicesSource = {
   'package.json': '{ "type": "module" }',
   'src/services/PostService.ts': 'export class PostService {}',

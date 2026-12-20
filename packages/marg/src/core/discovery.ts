@@ -45,7 +45,9 @@ export async function loadRoutes(code: AppCode) {
       fileRoutes = await collectRoutes(() => import(pathToFileURL(file).href))
       routesByFile.set(file, fileRoutes)
     }
-    routes.push(...fileRoutes.map((route) => ({ ...route, path: joinPaths(prefix, route.path) })))
+    routes.push(
+      ...fileRoutes.map((route) => ({ ...route, path: joinPaths(prefix, route.path), file: name })),
+    )
   }
   return routes
 }

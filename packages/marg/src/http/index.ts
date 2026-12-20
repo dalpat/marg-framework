@@ -8,6 +8,18 @@ export { TooManyRequestsException } from './exceptions.js'
 export type { Authorization, FormRequestClass } from './form-request.js'
 export { allowEveryone, authenticated, FormRequest } from './form-request.js'
 export type {
+  CheckedMiddleware,
+  Middleware,
+  MiddlewareClass,
+  MiddlewareEntry,
+  MiddlewareError,
+  MiddlewareParameters,
+  Next,
+  Request,
+  RouteMiddleware,
+} from './middleware.js'
+export { abort, Response, response } from './middleware.js'
+export type {
   ControllerAction,
   ControllerClass,
   ControllerMethod,
@@ -15,6 +27,5 @@ export type {
   PendingRoute,
   RouteDefinition,
   RouteGroupOptions,
-  RouteMiddleware,
 } from './route.js'
 export { Route } from './route.js'

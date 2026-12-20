@@ -327,23 +327,19 @@ export class AuthenticateRequests implements CanActivate {
   }
 }
 
-/** Route middleware `'auth'`: guests get 401 `{ "message": "Unauthenticated." }`. */
-export class RequireAuthentication implements CanActivate {
-  canActivate(context: ExecutionContext): boolean {
-    if (!hasUser(context.switchToHttp().getRequest<AuthHttpRequest>())) {
-      throw new AuthenticationException()
-    }
-    return true
+/** Built-in middleware `'auth'`: guests get 401 `{ "message": "Unauthenticated." }`. */
+export class RequireAuthentication {
+  handle<TResponse>(request: AuthHttpRequest, next: () => Promise<TResponse>): Promise<TResponse> {
+    if (!hasUser(request)) throw new AuthenticationException()
+    return next()
   }
 }
 
-/** Route middleware `'guest'`: a logged-in user gets 403 `{ "message": "Already authenticated." }`. */
-export class RequireGuest implements CanActivate {
-  canActivate(context: ExecutionContext): boolean {
-    if (hasUser(context.switchToHttp().getRequest<AuthHttpRequest>())) {
-      throw new HttpException({ message: 'Already authenticated.' }, 403)
-    }
-    return true
+/** Built-in middleware `'guest'`: a logged-in user gets 403 `{ "message": "Already authenticated." }`. */
+export class RequireGuest {
+  handle<TResponse>(request: AuthHttpRequest, next: () => Promise<TResponse>): Promise<TResponse> {
+    if (hasUser(request)) throw new HttpException({ message: 'Already authenticated.' }, 403)
+    return next()
   }
 }
 

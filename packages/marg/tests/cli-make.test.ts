@@ -9,6 +9,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'vitest'
 import {
   makeCommand,
   makeController,
+  makeMiddleware,
   makeModel,
   makePolicy,
   makeRequest,
@@ -257,6 +258,33 @@ export class ImportRequest extends FormRequest {
 `)
   })
 
+  test('make:middleware: a class with handle(request, next); prints how to attach it', () => {
+    makeMiddleware({ appFolder, name: 'EnsureSubscribed', log })
+    expect(
+      read('src/http/middleware/EnsureSubscribed.ts'),
+    ).toBe(`import type { Next, Request } from 'marg/http'
+
+export class EnsureSubscribed {
+  async handle(_request: Request, next: Next) {
+    // Before the controller. To stop here: abort(403), or return response({ … }, 503).
+    const response = await next()
+    // After the controller: change the response, like response.header('X-Name', 'value').
+    return response
+  }
+}
+`)
+    expect(output).toEqual([
+      'Created src/http/middleware/EnsureSubscribed.ts',
+      '',
+      'Attach it to routes in routes/api.ts (or to many routes in bootstrap/app.ts):',
+      '',
+      "  import { EnsureSubscribed } from '../src/http/middleware/EnsureSubscribed.js'",
+      '',
+      "  Route.get('/reports', [ReportController, 'index']).middleware(EnsureSubscribed)",
+      '',
+    ])
+  })
+
   test('make:policy names the policy in the model (also the user model), imports sorted', () => {
     makeModel({ appFolder, name: 'Post', log })
     makePolicy({ appFolder, name: 'PostPolicy', log }) // the model comes from the name
@@ -335,7 +363,7 @@ describe('stub:publish', () => {
     expect(publishStubs({ appFolder, log })).toBe(0)
     expect(readdirSync(join(appFolder, 'stubs')).sort()).toEqual(Object.keys(stubs).sort())
     expect(output).toEqual([
-      'Published 18 stubs to stubs/. The make: commands use them from now on.',
+      'Published 19 stubs to stubs/. The make: commands use them from now on.',
     ])
 
     writeFileSync(
@@ -350,7 +378,7 @@ describe('stub:publish', () => {
     // A second publish keeps the edited stub, unless --force.
     output = []
     publishStubs({ appFolder, log })
-    expect(output[1]).toBe('Kept 18 stubs that were there already (--force writes over them).')
+    expect(output[1]).toBe('Kept 19 stubs that were there already (--force writes over them).')
     expect(read('stubs/model.stub')).toContain('House style')
     publishStubs({ appFolder, force: true, log })
     expect(read('stubs/model.stub')).toBe(stubs['model.stub'])
@@ -380,6 +408,7 @@ describe('the marg command', () => {
     run('make:controller', 'PhotoController', '--api')
     run('make:controller', 'HomeController')
     run('make:request', 'ImportRequest')
+    run('make:middleware', 'EnsureSubscribed')
     run('make:policy', 'ReportPolicy')
     run('make:test', 'PostTest')
     run('make:test', 'MathTest', '--unit')

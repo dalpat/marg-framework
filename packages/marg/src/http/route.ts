@@ -1,3 +1,5 @@
+import { type CheckedMiddleware, type MiddlewareEntry, toMiddlewareUses } from './middleware.js'
+
 export type HttpMethod = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE'
 
 /** A class whose instances handle requests. Nest creates the instance and injects its needs. */
@@ -19,20 +21,6 @@ export type ControllerAction<TController extends ControllerClass> = readonly [
   method: ControllerMethod<TController>,
 ]
 
-/**
- * Route middleware, by name:
- * - `'auth'`: only logged-in users (a session cookie or a Bearer token); guests get 401
- *   `{ "message": "Unauthenticated." }`.
- * - `'guest'`: only guests (like Laravel's `RedirectIfAuthenticated`); a logged-in user gets 403
- *   `{ "message": "Already authenticated." }`.
- *
- * Inside, each is a Nest guard on the controller method.
- */
-export type RouteMiddleware = 'auth' | 'guest'
-
-/** The route middleware names Marg knows. @internal */
-export const routeMiddlewareNames: readonly RouteMiddleware[] = ['auth', 'guest']
-
 /** One route, as written in a route file. */
 export interface RouteDefinition {
   readonly method: HttpMethod
@@ -40,34 +28,42 @@ export interface RouteDefinition {
   readonly controller: ControllerClass
   readonly action: string
   /** The route's middleware, from its groups first, then its own `.middleware(…)`. */
-  readonly middleware: readonly RouteMiddleware[]
+  readonly middleware: readonly MiddlewareEntry[]
+  /** The route file it comes from (`api` or `web`), for the group middleware of `createApp()`. */
+  readonly file?: 'api' | 'web'
 }
 
-export interface RouteGroupOptions {
+export interface RouteGroupOptions<
+  TMiddleware extends readonly unknown[] = readonly MiddlewareEntry[],
+> {
   /** Put this in front of every path in the group, for example `'/admin'`. */
   readonly prefix?: string
-  /** Middleware for every route in the group, for example `['auth']`. */
-  readonly middleware?: readonly RouteMiddleware[]
+  /** Middleware for every route in the group, for example `['auth', EnsureSubscribed]`. */
+  readonly middleware?: NoInfer<CheckedMiddleware<TMiddleware>> & TMiddleware
 }
 
 /** What `Route.get()` (and the others) give: add middleware to that one route. */
 export interface PendingRoute {
-  /** Middleware for this route: `Route.get('/user', [UserController, 'show']).middleware('auth')`. */
-  middleware(...names: RouteMiddleware[]): PendingRoute
+  /**
+   * Middleware for this route, run in the order written: a built-in name (`'auth'`), a class
+   * (`EnsureSubscribed`), or a class and its parameters (`[EnsureRole, 'admin']`).
+   *
+   * ```ts
+   * Route.get('/reports', [ReportController, 'index']).middleware('auth', EnsureSubscribed)
+   * ```
+   */
+  middleware<const TMiddleware extends readonly unknown[]>(
+    ...middleware: NoInfer<CheckedMiddleware<TMiddleware>> & TMiddleware
+  ): PendingRoute
 }
 
 /** Routes being collected while Marg loads a route file. `undefined` when no route file is loading. */
 let collectedRoutes: RouteDefinition[] | undefined
-const groups: RouteGroupOptions[] = []
+const groups: { readonly prefix?: string; readonly middleware?: readonly MiddlewareEntry[] }[] = []
 
-function checkMiddleware(names: readonly string[]) {
-  for (const name of names) {
-    if (!(routeMiddlewareNames as readonly string[]).includes(name)) {
-      throw new Error(
-        `Unknown route middleware '${name}'. Use one of: ${routeMiddlewareNames.join(', ')}.`,
-      )
-    }
-  }
+/** Checks middleware entries when the route file loads (TypeScript checks them before). */
+function checkMiddleware(entries: readonly unknown[]) {
+  toMiddlewareUses(entries, 'A route file')
 }
 
 function addRoute(
@@ -82,7 +78,7 @@ function addRoute(
     )
   }
   const [controller, name] = action
-  const route = {
+  const route: { -readonly [Key in keyof RouteDefinition]: RouteDefinition[Key] } = {
     method,
     path: joinPaths(...groups.map((group) => group.prefix ?? ''), path),
     controller,
@@ -91,9 +87,9 @@ function addRoute(
   }
   collectedRoutes.push(route)
   const pending: PendingRoute = {
-    middleware(...names) {
-      checkMiddleware(names)
-      route.middleware = [...route.middleware, ...names]
+    middleware(...entries: readonly unknown[]) {
+      checkMiddleware(entries)
+      route.middleware = [...route.middleware, ...(entries as readonly MiddlewareEntry[])]
       return pending
     },
   }
@@ -113,6 +109,7 @@ function addRoute(
  * })
  *
  * Route.get('/user', [UserController, 'show']).middleware('auth')
+ * Route.get('/admin', [AdminController, 'index']).middleware([EnsureRole, 'admin'])
  * ```
  */
 export const Route = {
@@ -152,9 +149,12 @@ export const Route = {
   },
 
   /** Share a path prefix and middleware between the routes defined inside `routes`. */
-  group(options: RouteGroupOptions, routes: () => void) {
+  group<const TMiddleware extends readonly unknown[] = []>(
+    options: RouteGroupOptions<TMiddleware>,
+    routes: () => void,
+  ) {
     checkMiddleware(options.middleware ?? [])
-    groups.push(options)
+    groups.push(options as { prefix?: string; middleware?: readonly MiddlewareEntry[] })
     try {
       const result: unknown = routes()
       if (result instanceof Promise) {

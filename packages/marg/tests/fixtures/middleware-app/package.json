@@ -1,0 +1,5 @@
+{
+  "name": "fixture-middleware-app",
+  "private": true,
+  "type": "module"
+}

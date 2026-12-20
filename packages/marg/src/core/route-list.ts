@@ -1,7 +1,7 @@
 import { join } from 'node:path'
 import { RequestMethod } from '@nestjs/common'
 import { GUARDS_METADATA, METHOD_METADATA, PATH_METADATA } from '@nestjs/common/constants.js'
-import { RequireAuthentication, RequireGuest } from '../auth/request-auth.js'
+import { describeMiddleware, type MiddlewareUse, toMiddlewareUses } from '../http/middleware.js'
 import type { ControllerClass } from '../http/route.js'
 import { joinPaths } from '../http/route.js'
 import { appCodeToken } from './app-code.js'
@@ -10,6 +10,7 @@ import { Clock, clockToken } from './clock.js'
 import { loadConfig, loadedConfigToken } from './config.js'
 import { type AppCode, findControllers, loadRoutes } from './discovery.js'
 import { startFacadeRoot, stopFacadeRoot } from './facade.js'
+import { methodMiddleware } from './middleware-chain.js'
 import { readNestModules } from './nest-modules.js'
 import { applyRoutesToControllers, makeNestController } from './nest-routes.js'
 import { loadBootstrapFile } from './start-app.js'
@@ -22,7 +23,11 @@ export interface RouteListEntry {
   readonly path: string
   /** `PostController.show` */
   readonly action: string
-  /** Route middleware (`auth`, `guest`) and the names of other Nest guards. */
+  /**
+   * What runs before the controller, in order: Nest guards (`@UseGuards()`, by class name), then
+   * middleware (`global`, the route file's group, `Route.group()`'s, the route's own): `auth`,
+   * `EnsureSubscribed`, `EnsureRole:admin`.
+   */
   readonly middleware: readonly string[]
 }
 
@@ -45,7 +50,12 @@ export async function listRoutes(code: AppCode): Promise<RouteListEntry[]> {
   try {
     const app = await loadBootstrapFile(join(code.directory, 'bootstrap', `app${code.extension}`))
     const routes = await loadRoutes(code)
-    applyRoutesToControllers(routes)
+    const appMiddleware = app.options.middleware ?? {}
+    applyRoutesToControllers(routes, appMiddleware)
+    const global = toMiddlewareUses(
+      appMiddleware.global ?? [],
+      'bootstrap/app.ts: middleware.global',
+    )
     const modules = await readNestModules(app.options.imports ?? [])
     const controllers = new Set<ControllerClass>([
       ...routes.map((route) => route.controller),
@@ -55,7 +65,7 @@ export async function listRoutes(code: AppCode): Promise<RouteListEntry[]> {
     const entries: RouteListEntry[] = []
     for (const controller of controllers) {
       makeNestController(controller)
-      entries.push(...controllerRoutes(controller))
+      entries.push(...controllerRoutes(controller, global))
     }
     return entries.sort(
       (a, b) =>
@@ -68,7 +78,10 @@ export async function listRoutes(code: AppCode): Promise<RouteListEntry[]> {
 }
 
 /** The routes Nest reads from one controller: its path(s) × each method's path(s). */
-function controllerRoutes(controller: ControllerClass): RouteListEntry[] {
+function controllerRoutes(
+  controller: ControllerClass,
+  global: readonly MiddlewareUse[],
+): RouteListEntry[] {
   const prefixes = paths(Reflect.getMetadata(PATH_METADATA, controller))
   const classGuards = guardNames(Reflect.getMetadata(GUARDS_METADATA, controller))
   const entries: RouteListEntry[] = []
@@ -78,6 +91,7 @@ function controllerRoutes(controller: ControllerClass): RouteListEntry[] {
     if (typeof method !== 'number') continue
     const middleware = [
       ...new Set([...classGuards, ...guardNames(Reflect.getMetadata(GUARDS_METADATA, handler))]),
+      ...[...global, ...methodMiddleware(handler)].map(describeMiddleware),
     ]
     for (const prefix of prefixes) {
       for (const path of paths(Reflect.getMetadata(PATH_METADATA, handler))) {
@@ -98,12 +112,10 @@ function paths(value: unknown): string[] {
   return [typeof value === 'string' ? value : '/']
 }
 
-/** Route middleware by its name (`auth`, `guest`); other guards by their class name. */
+/** Nest guards, by their class name. */
 function guardNames(guards: unknown): string[] {
   if (!Array.isArray(guards)) return []
   return guards.map((guard: unknown) => {
-    if (guard instanceof RequireAuthentication) return 'auth'
-    if (guard instanceof RequireGuest) return 'guest'
     if (typeof guard === 'function') return guard.name
     return (guard as object).constructor.name
   })

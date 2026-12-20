@@ -245,6 +245,37 @@ export function makeRequest(options: MakeRequestOptions): string[] {
   ])
 }
 
+// ----- make:middleware -----
+
+export interface MakeMiddlewareOptions extends MakeOptions {
+  /** `EnsureSubscribed`. */
+  readonly name: string
+}
+
+/**
+ * `marg make:middleware EnsureSubscribed`: a middleware class in `src/http/middleware/`, with
+ * `handle(request, next)`. Prints how to attach it.
+ */
+export function makeMiddleware(options: MakeMiddlewareOptions): string[] {
+  const log = options.log ?? console.log
+  requireApp(options.appFolder, 'make:middleware')
+  const name = className(options.name, 'make:middleware', 'EnsureSubscribed')
+  const written = writeFiles(options, [
+    {
+      file: join('src', 'http', 'middleware', `${name}.ts`),
+      text: renderStub(options.appFolder, 'middleware.stub', { class: name }),
+    },
+  ])
+  log('')
+  log('Attach it to routes in routes/api.ts (or to many routes in bootstrap/app.ts):')
+  log('')
+  log(`  import { ${name} } from '../src/http/middleware/${name}.js'`)
+  log('')
+  log(`  Route.get('/reports', [ReportController, 'index']).middleware(${name})`)
+  log('')
+  return written
+}
+
 // ----- make:policy -----
 
 export interface MakePolicyOptions extends MakeOptions {

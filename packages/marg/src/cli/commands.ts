@@ -78,6 +78,12 @@ export const builtInCommands: readonly BuiltInCommand[] = [
     options: [force],
   },
   {
+    name: 'make:middleware',
+    usage: '<name>',
+    description: 'Create a middleware class in src/http/middleware',
+    options: [force],
+  },
+  {
     name: 'make:policy',
     usage: '<name> [--model=<model>]',
     description: "Create a policy in src/policies (named in the model's extends line)",

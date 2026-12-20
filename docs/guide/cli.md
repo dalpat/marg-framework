@@ -24,6 +24,7 @@ marg make:model Post -mfsc          # pick: -m migration, -f factory, -s seeder,
                                     #       -p policy, -R requests, --api
 marg make:controller PostController --api     # or --model=Post
 marg make:request StorePostRequest
+marg make:middleware EnsureSubscribed   # src/http/middleware: handle(request, next)
 marg make:policy PostPolicy --model=Post
 marg make:test PostTest             # --unit for tests/unit
 marg make:command PrunePosts        # the command posts:prune

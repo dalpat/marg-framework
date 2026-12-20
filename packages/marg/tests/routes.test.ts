@@ -57,7 +57,7 @@ test('route middleware names are typed, and checked when the route file loads', 
       Route.get('/me', [PostController, 'show']).middleware('auht')
     })
   await expect(withTypo()).rejects.toThrow(
-    "Unknown route middleware 'auht'. Use one of: auth, guest.",
+    "A route file: unknown route middleware 'auht'. Use one of: auth, guest, or a middleware class.",
   )
 })
 

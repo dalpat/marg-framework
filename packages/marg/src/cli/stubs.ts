@@ -149,6 +149,18 @@ export class {{ class }} extends FormRequest {
 }
 `
 
+const middleware = `import type { Next, Request } from 'marg/http'
+
+export class {{ class }} {
+  async handle(_request: Request, next: Next) {
+    // Before the controller. To stop here: abort(403), or return response({ … }, 503).
+    const response = await next()
+    // After the controller: change the response, like response.header('X-Name', 'value').
+    return response
+  }
+}
+`
+
 const policy = `export class {{ class }} {
   // One method per action; return true to allow. For example:
   //   update(user: User, post: Post) { return post.userId === user.id }
@@ -289,6 +301,7 @@ export const stubs = {
   'request.stub': request,
   'request.store.stub': storeRequest,
   'request.update.stub': updateRequest,
+  'middleware.stub': middleware,
   'policy.stub': policy,
   'policy.model.stub': modelPolicy,
   'test.stub': featureTest,

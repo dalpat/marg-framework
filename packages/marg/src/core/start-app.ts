@@ -12,7 +12,13 @@ import {
   type Type,
 } from '@nestjs/common'
 import { ConfigModule } from '@nestjs/config'
-import { APP_GUARD, APP_INTERCEPTOR, NestFactory } from '@nestjs/core'
+import {
+  APP_GUARD,
+  APP_INTERCEPTOR,
+  ApplicationConfig,
+  HttpAdapterHost,
+  NestFactory,
+} from '@nestjs/core'
 import { ExpressAdapter } from '@nestjs/platform-express'
 import { appKeyProblem, keyBytes } from '../auth/app-key.js'
 import { Authorizer, authorizerToken } from '../auth/authorizer.js'
@@ -28,6 +34,7 @@ import { RateLimiterManager } from '../cache/rate-limiter.js'
 import { CacheManager, type CacheStoreName } from '../cache/repository.js'
 import { DatabaseManager } from '../db/manager.js'
 import type { ConnectionSettings } from '../db/settings.js'
+import { type Middleware, type MiddlewareClass, toMiddlewareUses } from '../http/middleware.js'
 import type { ControllerClass } from '../http/route.js'
 import { LogManager } from '../log/logger.js'
 import { NestLogger } from '../log/nest-logger.js'
@@ -52,7 +59,8 @@ import { applyFormRequests } from './form-requests.js'
 import { type FrontendMode, serveFrontend } from './frontend.js'
 import { type PreparedInjection, prepareInjection } from './injection.js'
 import { loadInjectionList } from './injection-list.js'
-import { applyRoutesToControllers, makeNestController } from './nest-routes.js'
+import { CheckAuthBeforeGuards, RunMiddleware } from './middleware-chain.js'
+import { applyRoutesToControllers, makeNestController, routeMiddleware } from './nest-routes.js'
 import { trackRequests } from './request-context.js'
 
 export interface StartOptions {
@@ -217,14 +225,25 @@ async function bootApp(bootstrapFile: string, mode: BootMode, testing: TestingSt
     const app = await loadBootstrapFile(file)
     const controllers: ControllerClass[] = []
     const routes = http === undefined ? [] : await loadRoutes(code)
+    const appMiddleware = app.options.middleware ?? {}
     if (http !== undefined) {
-      applyRoutesToControllers(routes)
+      applyRoutesToControllers(routes, appMiddleware)
       controllers.push(
         ...unique([...routes.map((route) => route.controller), ...(await findControllers(code))]),
       )
       for (const controller of controllers) makeNestController(controller)
     }
     const commandServices = mode.kind === 'console' ? mode.inject : []
+    // Middleware: `global` runs for every controller method; the others are on the methods.
+    const globalMiddleware =
+      http === undefined
+        ? []
+        : toMiddlewareUses(appMiddleware.global ?? [], 'bootstrap/app.ts: middleware.global')
+    const middlewareClasses = unique(
+      [...globalMiddleware, ...routes.flatMap((route) => routeMiddleware(route, appMiddleware))]
+        .map((use) => use.middleware)
+        .filter((middleware): middleware is MiddlewareClass => typeof middleware !== 'string'),
+    )
 
     // What Marg reads from the source (or from the list `marg build` saved): constructor types,
     // request classes, and the policy each model names.
@@ -246,12 +265,16 @@ async function bootApp(bootstrapFile: string, mode: BootMode, testing: TestingSt
 
     // Plain classes need no @Injectable(): Marg tells Nest their constructor types, and registers
     // the app classes the controllers and policies need (and the policies). A command's services
-    // are registered like policies.
+    // are registered like policies, and so are middleware classes.
     const injection = await prepareInjection(
       code,
       app.options.imports ?? [],
       controllers,
-      [...(policies as readonly Type[]), ...commandServices],
+      [
+        ...(policies as readonly Type[]),
+        ...commandServices,
+        ...(middlewareClasses as readonly Type[]),
+      ],
       list,
       routes,
     )
@@ -298,10 +321,32 @@ async function bootApp(bootstrapFile: string, mode: BootMode, testing: TestingSt
           : [
               // Sets `request.user` (and checks CSRF) before route guards, pipes and controllers run.
               { provide: APP_GUARD, useValue: new AuthenticateRequests(authRuntime) },
+              // Then a route's `auth`/`guest` check, when the route also has Nest guards.
+              {
+                provide: APP_GUARD,
+                useFactory: (config: ApplicationConfig) => new CheckAuthBeforeGuards(config),
+                inject: [ApplicationConfig],
+              },
               // Headers of HTTP exceptions, like `Retry-After` of a 429.
               { provide: APP_INTERCEPTOR, useValue: new ExceptionHeadersInterceptor() },
               // 5xx HTTP exceptions are logged (Nest logs other errors itself, through Marg's logger).
               { provide: APP_INTERCEPTOR, useValue: new LogServerErrorsInterceptor(logger) },
+              // Route middleware, inside the two above (so an `abort()` there is handled the same).
+              {
+                provide: APP_INTERCEPTOR,
+                useFactory: (adapter: HttpAdapterHost, ...instances: Middleware[]) =>
+                  new RunMiddleware(
+                    globalMiddleware,
+                    new Map(
+                      middlewareClasses.map((type, index) => [
+                        type,
+                        instances[index] as Middleware,
+                      ]),
+                    ),
+                    adapter,
+                  ),
+                inject: [HttpAdapterHost, ...(middlewareClasses as Type[])],
+              },
             ]),
       ],
       config,

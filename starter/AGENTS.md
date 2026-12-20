@@ -38,6 +38,7 @@ marg make:model Post -mfsc          # pick: -m migration, -f factory, -s seeder,
                                     #       -p policy, -R requests (Store/UpdatePostRequest), --api
 marg make:controller PostController --api      # or --model=Post; prints the routes to add
 marg make:request StorePostRequest  # authorize() says no until you say who may
+marg make:middleware EnsureSubscribed          # src/http/middleware: handle(request, next)
 marg make:policy PostPolicy --model=Post       # also names it in the model's extends line
 marg make:test PostTest             # tests/feature/post.test.ts (--unit: tests/unit/)
 marg make:command PrunePosts        # src/console/PrunePosts.ts, the command posts:prune
@@ -66,6 +67,7 @@ routes/api.ts API routes; every path here starts with /api
 routes/web.ts (optional) routes with no prefix
 src/http/controllers/ controllers, one class per file, named like PostController
 src/http/requests/ request classes (validation + who may), named like StorePostRequest
+src/http/middleware/ middleware: classes with handle(request, next), named like EnsureSubscribed
 src/policies/ policies (who can do what to a model), named like PostPolicy
 src/services/ services (plain classes), named like PostService
 src/models/ models, one class per file, named like Post (table: posts)
@@ -105,6 +107,38 @@ A controller is a plain class. Extending `Controller` from `marg/http` is option
    ```
 
 That is all: there is no Nest module to edit. Marg finds the controller and builds the module.
+
+## Middleware
+
+A plain class with `handle(request, next)` (`marg make:middleware EnsureEmailDomain`). Constructor
+injection works. Attach it by class; parameters are type-checked against `handle()`:
+
+```ts
+// src/http/middleware/EnsureEmailDomain.ts
+import { Auth } from 'marg/auth'
+import { abort, type Next, type Request } from 'marg/http'
+
+export class EnsureEmailDomain {
+  async handle(_request: Request, next: Next, domain: string) {
+    if (!Auth.user()?.email.endsWith(`@${domain}`)) abort(403) // stop: abort(status, message?)
+    const response = await next() // the controller runs here
+    return response.header('X-Domain', domain) // after the controller; always return it
+  }
+}
+
+// routes/api.ts (the starter's /hello, now for example.com users only)
+Route.get('/hello', [HelloController, 'index']).middleware([EnsureEmailDomain, 'example.com'])
+```
+
+- Answer without the controller: `return response({ message: 'Down.' }, 503)` (from `marg/http`).
+  A controller may return `response(body, status)` too.
+- For many routes, in `bootstrap/app.ts`:
+  `createApp({ middleware: { global: [...], api: [...], web: [...] } })`. `global` runs for every
+  matched route (not for 404s).
+- Order: `global`, `api`/`web`, `Route.group()`'s, the route's own; each as written. Doubles in
+  the group and route lists run once; a class in `global` and in a route's list runs twice.
+- It runs after Nest's guards and before request classes are validated. `marg route:list` shows
+  it.
 
 ## Services and constructor injection
 
@@ -842,7 +876,8 @@ export default command('posts:prune', {
 - Routes live in route files, not in decorators. `[PostController, 'index']` is type-checked: a
   wrong method name is a TypeScript error.
 - `Route.group({ prefix: '/admin', middleware: ['auth'] }, () => { … })` shares a prefix and
-  middleware (`auth`, `guest`) between routes. One route: `Route.get(…).middleware('auth')`.
+  middleware (`auth`, `guest`, or your classes) between routes. One route:
+  `Route.get(…).middleware('auth')`.
 - What a controller method returns is sent as JSON.
 - Imports between app files use relative paths ending in `.js` (ESM), for example
   `'../src/http/controllers/PostController.js'`.
