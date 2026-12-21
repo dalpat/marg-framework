@@ -4,6 +4,7 @@ import {
   type FSWatcher,
   readFileSync,
   rmSync,
+  statSync,
   unwatchFile,
   watch,
   watchFile,
@@ -62,27 +63,19 @@ export async function serve(appFolder: string, options: ServeOptions = {}) {
   // runs `route:types` after each compile. A changed file makes the compiler run again.
   const routeTypes = new RouteTypes(appFolder)
 
-  let restartTimer: NodeJS.Timeout | undefined
   let compiled = false
-  /** Counts the compiles that started, so only the last one restarts the app. */
-  let compiles = 0
+  const restarts = new CompileRestarts({
+    routeTypes: () => routeTypes.run(),
+    routeTypesWrittenAt: () => routeTypes.writtenAt(),
+    restart: () => void app.restart(),
+  })
   createInterface({ input: compiler.stdout }).on('line', (line) => {
     console.log(line)
     const text = stripVTControlCharacters(line)
-    // A new compile started: wait for it, and restart once after the last one.
-    if (compileStarted.test(text)) {
-      compiles++
-      clearTimeout(restartTimer)
-    }
+    if (compileStarted.test(text)) restarts.compileStarted()
     if (compileDone.test(text)) {
       compiled = true
-      clearTimeout(restartTimer)
-      const compile = compiles
-      restartTimer = setTimeout(async () => {
-        // A new routes/types.ts makes the compiler run again: the app restarts after that one.
-        // So does a compile that started while route:types ran (one save can start two).
-        if (!(await routeTypes.run()) && compile === compiles) void app.restart()
-      }, 200)
+      restarts.compileDone()
     }
   })
 
@@ -97,9 +90,7 @@ export async function serve(appFolder: string, options: ServeOptions = {}) {
   // The compiler does not watch .env, so Marg does (like `artisan serve`): a change restarts the app.
   const envFile = join(appFolder, '.env')
   watchFile(envFile, { interval: 500 }, () => {
-    if (!compiled) return
-    clearTimeout(restartTimer)
-    restartTimer = setTimeout(() => app.restart(), 200)
+    if (compiled) restarts.restartSoon()
   })
 
   await new Promise<void>((done) => {
@@ -111,7 +102,7 @@ export async function serve(appFolder: string, options: ServeOptions = {}) {
       migrations.close()
       await databaseTypes.stop()
       await routeTypes.stop()
-      clearTimeout(restartTimer)
+      restarts.stop()
       compiler.kill()
       await app.shutdown()
       done()
@@ -123,6 +114,70 @@ export async function serve(appFolder: string, options: ServeOptions = {}) {
       void stop()
     })
   })
+}
+
+/** What `CompileRestarts` asks of `marg serve`. */
+export interface CompileRestartHooks {
+  /** Runs route:types after a compile; true when it wrote a new routes/types.ts. */
+  routeTypes(): Promise<boolean>
+  /** When route:types last wrote routes/types.ts (the file's time), if it did. */
+  routeTypesWrittenAt(): number | undefined
+  restart(): void
+}
+
+/**
+ * Decides when `marg serve` restarts the app: once, after the last compile of a change. After
+ * each compile, route:types runs; when it writes a new routes/types.ts, the compiler runs again,
+ * and the app restarts after that compile only.
+ */
+export class CompileRestarts {
+  private timer: NodeJS.Timeout | undefined
+  /** Restarts anyway when the compile with Marg's new routes/types.ts never comes. */
+  private fallback: NodeJS.Timeout | undefined
+  private compiles = 0
+  private compileStartedAt = 0
+
+  constructor(private readonly hooks: CompileRestartHooks) {}
+
+  compileStarted() {
+    this.compiles++
+    this.compileStartedAt = Date.now()
+    clearTimeout(this.timer)
+    clearTimeout(this.fallback)
+  }
+
+  compileDone() {
+    clearTimeout(this.timer)
+    const compile = this.compiles
+    const startedAt = this.compileStartedAt
+    this.timer = setTimeout(async () => {
+      // A new routes/types.ts makes the compiler run again: the app restarts after that one.
+      if (await this.hooks.routeTypes()) return
+      // A compile that started meanwhile restarts it (one save can start two).
+      if (compile !== this.compiles) return
+      // This compile started before route:types wrote routes/types.ts, so it does not have the
+      // new file: the compile that has it comes next, even when the compiler notices the file
+      // late (a busy machine). Restarting now too would restart twice.
+      const written = this.hooks.routeTypesWrittenAt()
+      if (written !== undefined && startedAt < written) {
+        clearTimeout(this.fallback)
+        this.fallback = setTimeout(() => this.hooks.restart(), 3000)
+        return
+      }
+      this.hooks.restart()
+    }, 200)
+  }
+
+  /** A change the compiler does not see (`.env`): restart soon. */
+  restartSoon() {
+    clearTimeout(this.timer)
+    this.timer = setTimeout(() => this.hooks.restart(), 200)
+  }
+
+  stop() {
+    clearTimeout(this.timer)
+    clearTimeout(this.fallback)
+  }
 }
 
 /** The app, running in its own Node process so it can be restarted. */
@@ -280,7 +335,14 @@ class RouteTypes {
   private running: ChildProcess | undefined
   private stopped = false
 
+  /** When this process last wrote routes/types.ts (its file time). */
+  private written: number | undefined
+
   constructor(private readonly appFolder: string) {}
+
+  writtenAt() {
+    return this.written
+  }
 
   run(): Promise<boolean> {
     this.runs = this.runs.then(() => this.once())
@@ -297,6 +359,10 @@ class RouteTypes {
     return new Promise((done) => {
       child.once('exit', (code) => {
         this.running = undefined
+        if (code === 10) {
+          const file = join(this.appFolder, 'routes', 'types.ts')
+          this.written = existsSync(file) ? statSync(file).mtimeMs : Date.now()
+        }
         done(code === 10)
       })
       child.once('error', () => done(false))

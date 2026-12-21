@@ -479,7 +479,13 @@ test('marg serve writes routes/types.ts when a route gets a name', {
   })
   processes.push(child)
   let output = ''
-  for (const stream of [child.stdout, child.stderr]) stream.on('data', (chunk) => (output += chunk))
+  // Each line with its time, so a failure shows the order of compiles, route:types and restarts.
+  const started = Date.now()
+  for (const stream of [child.stdout, child.stderr]) {
+    stream.on('data', (chunk) => {
+      output += String(chunk).replace(/^(?=.)/gm, () => `[${Date.now() - started} ms] `)
+    })
+  }
   try {
     // The first start must be over before the edit, or its lines count as the restart's.
     await waitFor(
@@ -514,7 +520,8 @@ test('marg serve writes routes/types.ts when a route gets a name', {
       child,
     )
     await new Promise((wait) => setTimeout(wait, 3000))
-    expect(output.slice(before).match(/Files changed\. Restarting the app/g)).toHaveLength(1)
+    const restarts = output.slice(before).match(/Files changed\. Restarting the app/g)
+    expect(restarts, output.slice(before)).toHaveLength(1)
   } finally {
     await stop(child)
   }
