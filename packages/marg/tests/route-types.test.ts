@@ -6,9 +6,9 @@
  * the built `marg` (run `pnpm build` first).
  */
 import { type ChildProcess, spawn } from 'node:child_process'
-import { cpSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { cpSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:net'
-import { join, resolve } from 'node:path'
+import { basename, join, resolve } from 'node:path'
 import { afterAll, beforeAll, beforeEach, describe, expect, test, vi } from 'vitest'
 import { readRouteTypes, renderRouteTypes } from '../src/core/route-types-file.js'
 import {
@@ -516,6 +516,18 @@ test('marg serve writes routes/types.ts when a route gets a name', {
     const restarted = output.indexOf('Files changed. Restarting the app', before)
     await waitFor(
       () => output.slice(restarted).includes('The app runs at'),
+      () => output,
+      child,
+    )
+    // CI: other tests make folders next to the app, and the compiler (which watches there for a
+    // node_modules folder) compiles again. That compile writes nothing new: no restart.
+    const compiles = () =>
+      output.match(/Found \d+ errors?\. Watching for file changes\./g)?.length ?? 0
+    const compiled = compiles()
+    mkdirSync(join(app, '..', `${basename(app)}-next-to-it`))
+    folders.push(join(app, '..', `${basename(app)}-next-to-it`))
+    await waitFor(
+      () => compiles() > compiled,
       () => output,
       child,
     )

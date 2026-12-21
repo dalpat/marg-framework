@@ -2,6 +2,7 @@ import { type ChildProcess, spawn } from 'node:child_process'
 import {
   existsSync,
   type FSWatcher,
+  readdirSync,
   readFileSync,
   rmSync,
   statSync,
@@ -67,6 +68,7 @@ export async function serve(appFolder: string, options: ServeOptions = {}) {
   const restarts = new CompileRestarts({
     routeTypes: () => routeTypes.run(),
     routeTypesWrittenAt: () => routeTypes.writtenAt(),
+    outputSignature: () => outputSignature(join(appFolder, outputFolder)),
     restart: () => void app.restart(),
   })
   createInterface({ input: compiler.stdout }).on('line', (line) => {
@@ -122,6 +124,8 @@ export interface CompileRestartHooks {
   routeTypes(): Promise<boolean>
   /** When route:types last wrote routes/types.ts (the file's time), if it did. */
   routeTypesWrittenAt(): number | undefined
+  /** What the compiler wrote to dist/ (names, sizes and times): the same means nothing new. */
+  outputSignature(): string
   restart(): void
 }
 
@@ -136,6 +140,8 @@ export class CompileRestarts {
   private fallback: NodeJS.Timeout | undefined
   private compiles = 0
   private compileStartedAt = 0
+  /** dist/ when the app last (re)started. */
+  private startedWith: string | undefined
 
   constructor(private readonly hooks: CompileRestartHooks) {}
 
@@ -161,23 +167,53 @@ export class CompileRestarts {
       const written = this.hooks.routeTypesWrittenAt()
       if (written !== undefined && startedAt < written) {
         clearTimeout(this.fallback)
-        this.fallback = setTimeout(() => this.hooks.restart(), 3000)
+        this.fallback = setTimeout(() => this.restartIfChanged(), 3000)
         return
       }
-      this.hooks.restart()
+      this.restartIfChanged()
     }, 200)
+  }
+
+  /**
+   * Restarts when the compiled code changed since the last start. The compiler also runs when
+   * nothing the app uses changed (it watches the folders above the app for a `node_modules`
+   * folder, so making any folder next to the app starts a compile): those restart nothing.
+   */
+  private restartIfChanged() {
+    const signature = this.hooks.outputSignature()
+    if (signature === this.startedWith) return
+    this.startedWith = signature
+    this.hooks.restart()
   }
 
   /** A change the compiler does not see (`.env`): restart soon. */
   restartSoon() {
     clearTimeout(this.timer)
-    this.timer = setTimeout(() => this.hooks.restart(), 200)
+    this.timer = setTimeout(() => {
+      this.startedWith = this.hooks.outputSignature()
+      this.hooks.restart()
+    }, 200)
   }
 
   stop() {
     clearTimeout(this.timer)
     clearTimeout(this.fallback)
   }
+}
+
+/** The files in a folder (recursively), each with its size and time, as one text. */
+export function outputSignature(folder: string): string {
+  if (!existsSync(folder)) return ''
+  const lines: string[] = []
+  for (const file of readdirSync(folder, { recursive: true, encoding: 'utf8' }).sort()) {
+    try {
+      const stats = statSync(join(folder, file))
+      if (stats.isFile()) lines.push(`${file} ${stats.size} ${stats.mtimeMs}`)
+    } catch {
+      // Removed meanwhile: left out.
+    }
+  }
+  return lines.join('\n')
 }
 
 /** The app, running in its own Node process so it can be restarted. */

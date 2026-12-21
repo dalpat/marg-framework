@@ -19,11 +19,14 @@ function controlledRuns() {
 
 let restarts: number
 let writtenAt: number | undefined
+/** What the compiler wrote to dist/ (a compile that changed nothing leaves it as it was). */
+let output: string
 
 beforeEach(() => {
   vi.useFakeTimers({ now: 0 })
   restarts = 0
   writtenAt = undefined
+  output = 'first'
 })
 afterEach(() => {
   vi.useRealTimers()
@@ -34,11 +37,19 @@ function setup() {
   const planner = new CompileRestarts({
     routeTypes,
     routeTypesWrittenAt: () => writtenAt,
+    outputSignature: () => output,
     restart: () => {
       restarts++
     },
   })
   return { runs, planner }
+}
+
+/** A compile that writes new code to dist/. */
+function compileWithChanges(planner: CompileRestarts) {
+  planner.compileStarted()
+  output = `changed at ${Date.now()}`
+  planner.compileDone()
 }
 
 /** route:types writes routes/types.ts now (its file time), and its run ends. */
@@ -126,6 +137,55 @@ test('a new compile cancels the restart of the one before', async () => {
   await vi.advanceTimersByTimeAsync(200)
   expect(runs).toHaveLength(1)
   runs[0]?.done(false)
+  await vi.advanceTimersByTimeAsync(10_000)
+  expect(restarts).toBe(1)
+})
+
+test('CI: a compile that changes nothing (a folder made next to the app) does not restart', async () => {
+  // GitHub's log: the save, route:types writes, the compile with it, one restart; then, 1.2 s
+  // after the app runs, another test makes a folder next to the app, and the compiler (which
+  // watches there for a node_modules folder) compiles again, writing nothing new to dist/.
+  const { runs, planner } = setup()
+  compileWithChanges(planner) // the save
+  await vi.advanceTimersByTimeAsync(200)
+  writeTypes(runs[0] as never)
+  await vi.advanceTimersByTimeAsync(1)
+  compileWithChanges(planner) // routes/types.ts
+  await vi.advanceTimersByTimeAsync(200)
+  runs[1]?.done(false)
+  await vi.advanceTimersByTimeAsync(1500)
+  expect(restarts).toBe(1)
+  planner.compileStarted()
+  planner.compileDone()
+  await vi.advanceTimersByTimeAsync(200)
+  runs[2]?.done(false)
+  await vi.advanceTimersByTimeAsync(10_000)
+  expect(restarts).toBe(1)
+  // A real change after that restarts again.
+  compileWithChanges(planner)
+  await vi.advanceTimersByTimeAsync(200)
+  runs[3]?.done(false)
+  await vi.advanceTimersByTimeAsync(10_000)
+  expect(restarts).toBe(2)
+})
+
+test('the fallback restart and a late compile with nothing new: one restart', async () => {
+  const { runs, planner } = setup()
+  compileWithChanges(planner)
+  await vi.advanceTimersByTimeAsync(200)
+  planner.compileStarted() // started before the write
+  await vi.advanceTimersByTimeAsync(100)
+  writeTypes(runs[0] as never)
+  await vi.advanceTimersByTimeAsync(100)
+  planner.compileDone()
+  await vi.advanceTimersByTimeAsync(200)
+  runs[1]?.done(false)
+  await vi.advanceTimersByTimeAsync(3500) // the fallback restarts
+  expect(restarts).toBe(1)
+  planner.compileStarted() // the compiler notices routes/types.ts very late; it had the file
+  planner.compileDone()
+  await vi.advanceTimersByTimeAsync(200)
+  runs[2]?.done(false)
   await vi.advanceTimersByTimeAsync(10_000)
   expect(restarts).toBe(1)
 })
