@@ -47,7 +47,7 @@ export const builtInCommands: readonly BuiltInCommand[] = [
   },
   {
     name: 'make:model',
-    usage: '<name> [-mfscpR] [--api] [--all]',
+    usage: '<name> [-mfscpR] [--api] [--all] [--parent=<model>]',
     description: 'Create a model in src/models (table: the plural)',
     options: [
       ['-m, --migration', 'a migration that creates the table (and update database/types.ts)'],
@@ -58,17 +58,19 @@ export const builtInCommands: readonly BuiltInCommand[] = [
       ['-R, --requests', 'StorePostRequest and UpdatePostRequest'],
       ['--api', 'an API controller, with requests and a policy'],
       ['-a, --all', 'all of these (-mfscpR --api)'],
+      ['--parent=<model>', 'nested under it: /posts/:post/comments, scoped to the post'],
       force,
     ],
   },
   {
     name: 'make:controller',
-    usage: '<name> [--resource | --api] [--model=<model>]',
+    usage: '<name> [--resource | --api] [--model=<model>] [--parent=<model>]',
     description: 'Create a controller in src/http/controllers',
     options: [
       ['--resource', 'the 7 resource methods (prints the Route.resource line to add)'],
       ['--api', 'index, store, show, update, destroy (prints the Route.apiResource line)'],
       ['--model=<model>', 'an API controller for the model (makes missing requests + policy)'],
+      ['--parent=<model>', 'with --model: nested under it, listing and creating through it'],
       force,
     ],
   },

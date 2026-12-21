@@ -309,21 +309,23 @@ describe('marg route:list', () => {
   test('a table of every route: route files and Nest decorators, web or api, csrf.except', () => {
     const { status, stdout } = marg('route:list')
     expect(status).toBe(0)
+    // Binds: the route parameters that route model binding fills (show(post: Post), …).
     expect(stdout).toBe(`
-  Method  Path              Kind          Action                  Middleware
-  ------  ----------------  ------------  ----------------------  ----------
-  GET     /api/hello        api           HelloController.index
-  GET     /api/posts        api           PostController.index
-  POST    /api/posts        api           PostController.store    auth
-  GET     /api/posts/:post  api           PostController.show
-  PUT     /api/posts/:post  api           PostController.update   auth
-  DELETE  /api/posts/:post  api           PostController.destroy  auth
-  GET     /status           web           StatusController.index
-  POST    /status/hook      web, no CSRF  StatusController.hook
+  Method  Path              Binds  Kind          Action                  Middleware
+  ------  ----------------  -----  ------------  ----------------------  ----------
+  GET     /api/hello               api           HelloController.index
+  GET     /api/posts               api           PostController.index
+  POST    /api/posts               api           PostController.store    auth
+  GET     /api/posts/:post  :post  api           PostController.show
+  PUT     /api/posts/:post  :post  api           PostController.update   auth
+  DELETE  /api/posts/:post  :post  api           PostController.destroy  auth
+  GET     /status                  web           StatusController.index
+  POST    /status/hook             web, no CSRF  StatusController.hook
 
   Showing 8 routes
 
   web: cookies + CSRF. api: Bearer tokens, no CSRF (cookies + CSRF from your own frontend).
+  Binds: route model binding, :post(slug) when not by id; not scoped: no nested check.
   no CSRF: the path is in csrf.except (bootstrap/app.ts).
 
 `)
@@ -331,7 +333,9 @@ describe('marg route:list', () => {
 
   test('--path and --method filter; --json is for scripts', () => {
     const filtered = marg('route:list', '--path=posts/', '--method=put')
-    expect(filtered.stdout).toContain('PUT     /api/posts/:post  api   PostController.update')
+    expect(filtered.stdout).toContain(
+      'PUT     /api/posts/:post  :post  api   PostController.update',
+    )
     expect(filtered.stdout).toContain('Showing 1 route\n')
 
     const json = marg('route:list', '--json', '--method=GET')
@@ -346,7 +350,10 @@ describe('marg route:list', () => {
     expect(JSON.parse(json.stdout)).toEqual([
       route('/api/hello', 'HelloController.index', 'api'),
       route('/api/posts', 'PostController.index', 'api'),
-      route('/api/posts/:post', 'PostController.show', 'api'),
+      {
+        ...route('/api/posts/:post', 'PostController.show', 'api'),
+        bindings: [{ parameter: 'post', model: 'Post', column: 'id' }],
+      },
       route('/status', 'StatusController.index', 'web'),
     ])
     expect(JSON.parse(marg('route:list', '--json', '--path=hook').stdout)).toMatchObject([

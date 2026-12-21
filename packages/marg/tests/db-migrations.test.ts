@@ -153,6 +153,43 @@ for (const database of testDatabases()) {
       )
     })
 
+    test('table.uuid(): a native uuid on PostgreSQL, char(36) on MySQL, text on SQLite', async () => {
+      const { db, settings } = await open()
+      await migrator(db, settings, {
+        '2026_01_01_000000_create_things': migration({
+          up: (schema) =>
+            schema.create('things', (table) => {
+              table.id()
+              table.uuid('uuid').unique()
+            }),
+          down: () => {},
+        }),
+      }).migrate()
+      const column = (await db.introspection.getTables())
+        .find((table) => table.name === 'things')
+        ?.columns.find((one) => one.name === 'uuid')
+      expect(column?.dataType.toLowerCase()).toBe(
+        { pgsql: 'uuid', mysql: 'char', sqlite: 'text' }[database.driver as 'pgsql'],
+      )
+    })
+
+    test('a schema method that does not exist names the migration file', async () => {
+      const { db, settings } = await open()
+      const run = migrator(db, settings, {
+        '2026_01_01_000000_create_things': migration({
+          up: (schema) =>
+            schema.create('things', (table) => {
+              ;(table as unknown as { nope(name: string): void }).nope('x')
+            }),
+          down: () => {},
+        }),
+      })
+      const error = await run.migrate().catch((caught: unknown) => caught)
+      expect(error).toBeInstanceOf(MigrationError)
+      expect((error as Error).message).toContain('2026_01_01_000000_create_things')
+      expect((error as Error).message).toContain('table.nope is not a function')
+    })
+
     test('table changes keep the data, on every database (SQLite rebuilds the table)', async () => {
       const { db, settings } = await open()
       const changePosts = migration({

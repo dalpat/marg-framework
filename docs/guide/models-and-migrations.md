@@ -35,7 +35,10 @@ marg migrate:fresh --seed  # drop everything, migrate, seed (deletes all data)
 ```
 
 - Columns: `id`, `string`, `text`, `integer`, `bigInteger`, `boolean`, `decimal`, `date`,
-  `dateTime`, `timestamp`, `json`, `foreignId`, `timestamps()` and more.
+  `dateTime`, `timestamp`, `json`, `uuid` (`uuid` on PostgreSQL, `char(36)` on MySQL, text on
+  SQLite; a string in TypeScript), `foreignId`, `timestamps()` and more.
+- A method that does not exist (`table.uuidd()`) stops `marg migrate` with an error that names
+  the migration file.
 - Modifiers: `.nullable()`, `.default(…)`, `.unique()`, `.index()`.
 - Change a table: `schema.table('posts', (table) => { … })`.
 - SQLite rebuilds a table for some changes (a column's type, a foreign key). Its indexes,
@@ -75,6 +78,11 @@ export class Post extends Model<'posts'> {
   `2026-12-10 09:30:00`, the same text on every database, whatever time zone the server has.
 - A change inside a JSON value (`post.meta.theme = 'dark'`) is saved by `save()`.
 - `static override hidden = ['password']` leaves fields out of JSON.
+- `static override routeKey = 'slug'`: route model binding looks the model up by this column
+  (`/posts/hello-world` for `show(post: Post)`), and `route('posts.show', { post })` puts it in
+  the URL. Default: `id`. Like Laravel's `getRouteKeyName()`. A column the table does not have
+  is an error on the first request that names the columns it has. See
+  [Route model binding](routing-and-controllers.md#route-model-binding).
 
 ## Query
 

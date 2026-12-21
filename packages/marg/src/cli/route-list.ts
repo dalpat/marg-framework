@@ -49,15 +49,27 @@ export async function routeList(options: RouteListOptions): Promise<number> {
     return 0
   }
   const bold = useColors(process.stdout)
-  // The Name column, when a route has a name.
+  // The Name column, when a route has a name; Binds, when a route binds a model.
   const named = shown.some((route) => route.name !== undefined)
+  const binds = shown.some(
+    (route) => route.bindings !== undefined || route.scopedBindings === false,
+  )
   log('')
   for (const line of renderTable(
-    ['Method', 'Path', ...(named ? ['Name'] : []), 'Kind', 'Action', 'Middleware'],
+    [
+      'Method',
+      'Path',
+      ...(named ? ['Name'] : []),
+      ...(binds ? ['Binds'] : []),
+      'Kind',
+      'Action',
+      'Middleware',
+    ],
     shown.map((route) => [
       route.method,
       route.path,
       ...(named ? [route.name ?? ''] : []),
+      ...(binds ? [describeBindings(route)] : []),
       route.csrfExcept ? `${route.kind}, no CSRF` : route.kind,
       route.action,
       route.middleware.join(', '),
@@ -70,9 +82,21 @@ export async function routeList(options: RouteListOptions): Promise<number> {
   log(`  Showing ${shown.length} route${shown.length === 1 ? '' : 's'}`)
   log('')
   log('  web: cookies + CSRF. api: Bearer tokens, no CSRF (cookies + CSRF from your own frontend).')
+  if (binds) {
+    log('  Binds: route model binding, :post(slug) when not by id; not scoped: no nested check.')
+  }
   if (shown.some((route) => route.csrfExcept)) {
     log('  no CSRF: the path is in csrf.except (bootstrap/app.ts).')
   }
   log('')
   return 0
+}
+
+/** `:post(slug), :comment`: the bound parameters, with the column when it is not `id`. */
+function describeBindings(route: RouteListEntry) {
+  const parts = (route.bindings ?? []).map(({ parameter, column }) =>
+    column === 'id' ? `:${parameter}` : `:${parameter}(${column})`,
+  )
+  if (route.scopedBindings === false) parts.push('not scoped')
+  return parts.join(', ')
 }

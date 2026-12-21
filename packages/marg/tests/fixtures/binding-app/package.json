@@ -1,0 +1,5 @@
+{
+  "name": "binding-app",
+  "private": true,
+  "type": "module"
+}

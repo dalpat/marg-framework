@@ -27,6 +27,24 @@ export function setModelBase(prototype: object) {
   basePrototype = prototype
 }
 
+/** True for a model (`post`), not a model class. */
+export function isModel(value: unknown): value is object {
+  if (typeof value !== 'object' || value === null || basePrototype === undefined) return false
+  return Object.prototype.isPrototypeOf.call(basePrototype, value)
+}
+
+/** True for a model class (`Post`), not Marg's base itself. */
+export function isModelClass(value: unknown): value is { prototype: object; name: string } {
+  if (typeof value !== 'function' || basePrototype === undefined) return false
+  const prototype: unknown = (value as { prototype?: unknown }).prototype
+  return (
+    typeof prototype === 'object' &&
+    prototype !== null &&
+    prototype !== basePrototype &&
+    Object.prototype.isPrototypeOf.call(basePrototype, prototype)
+  )
+}
+
 /** The relation and scope methods of a model class (read once). */
 export function modelMeta(modelClass: { prototype: object }): ModelMeta {
   let meta = metas.get(modelClass)

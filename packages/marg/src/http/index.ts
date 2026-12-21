@@ -29,18 +29,24 @@ export type {
   PendingRoute,
   ResourceMethodOf,
   ResourceSegment,
+  RouteBindBy,
   RouteDefinition,
   RouteGroupOptions,
 } from './route.js'
 export { Route } from './route.js'
+export type { RouteModelArgument, RouteModelOf } from './route-models.js'
+export { routeModel } from './route-models.js'
 export type {
   RouteArguments,
+  RouteModelName,
+  RouteModels,
   RouteName,
   RouteNames,
   RouteParameters,
   RouteParameterValue,
   RouteQueryValue,
   RouteUrlOptions,
+  UnknownRouteModel,
 } from './route-url.js'
 export { route } from './route-url.js'
 export type { ThrottleKey, ThrottleWindow } from './throttle.js'

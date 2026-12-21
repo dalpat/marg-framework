@@ -24,7 +24,8 @@ this version, for you and for your AI agent. This guide is the friendly tour.
 ## Not built yet
 
 - Queues, mail, events, scheduler, file storage
-- Route model binding
+- Error handling: one error JSON shape and an exception handler
 
 Built since 0.1: your own middleware, rate limits (`Throttle`) and CORS (`config/cors.ts`),
-resource routes (`Route.apiResource()`), named routes and `route()`.
+resource routes (`Route.apiResource()`), named routes and `route()`, route model binding
+(`show(post: Post)`).

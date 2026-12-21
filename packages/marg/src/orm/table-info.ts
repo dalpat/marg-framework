@@ -22,6 +22,8 @@ export interface Column {
   readonly name: string
   /** The name in TypeScript: `authorId`. */
   readonly property: string
+  /** The type the database reports, lowercase: `int8`, `varchar(255)`, `integer`… */
+  readonly type?: string
   readonly cast: ColumnCast | undefined
   /** Digits after the point of a decimal, when known. */
   readonly scale?: number | undefined
@@ -74,6 +76,7 @@ export async function tableInfoByName(table: string, modelName?: string): Promis
   const list = columns.map((column) => ({
     name: column.name,
     property: camelCase(column.name),
+    type: column.type,
     cast: column.cast,
     scale: column.scale,
     jsonText: column.jsonText,

@@ -112,6 +112,8 @@ import type { User } from '../models/User.js'`)
       '',
       "  Route.apiResource('/posts', PostController)",
       '',
+      'Then run `marg route:types` (`marg dev` does this for you).',
+      '',
     ])
     expect(read('database/migrations/2026_12_10_090507_create_posts_table.ts')).toContain(
       "schema.create('posts', (table) => {",
@@ -123,7 +125,7 @@ import { Post } from '../../models/Post.js'
 
 export class StorePostRequest extends FormRequest {
   authorize() {
-    return this.can('create', Post)
+    return this.inspect('create', Post)
   }
 
   rules() {
@@ -133,13 +135,27 @@ export class StorePostRequest extends FormRequest {
   }
 }
 `)
-    expect(read('src/http/requests/UpdatePostRequest.ts')).toContain(`  async authorize() {
-    const post = await Post.findOrFail(Number(this.param('post')))
-    return this.can('update', post)
-  }`)
+    expect(
+      read('src/http/requests/UpdatePostRequest.ts'),
+    ).toBe(`import { FormRequest } from 'marg/http'
+
+export class UpdatePostRequest extends FormRequest {
+  authorize() {
+    // this.route('post'): the Post of the URL, the one the controller gets. inspect() keeps
+    // the policy's own message (or 404), like authorize() in the controller.
+    return this.inspect('update', this.route('post'))
+  }
+
+  rules() {
+    return {
+      // title: rule.string().required().sometimes().max(255), (rule is from marg/validation)
+    }
+  }
+}
+`)
     expect(
       read('src/http/controllers/PostController.ts'),
-    ).toBe(`import { HttpCode, Param } from '@nestjs/common'
+    ).toBe(`import { HttpCode } from '@nestjs/common'
 import { authorize } from 'marg/auth'
 import { Post } from '../../models/Post.js'
 import type { StorePostRequest } from '../requests/StorePostRequest.js'
@@ -157,28 +173,88 @@ export class PostController {
     return Post.create(request.validated())
   }
 
-  /** GET /api/posts/:post */
-  async show(@Param('post') id: string) {
-    const post = await Post.findOrFail(Number(id))
+  /** GET /api/posts/:post (Marg finds the Post, or answers 404) */
+  async show(post: Post) {
     await authorize('view', post)
     return post
   }
 
   /** PUT or PATCH /api/posts/:post (UpdatePostRequest checks the policy) */
-  async update(@Param('post') id: string, request: UpdatePostRequest) {
-    const post = await Post.findOrFail(Number(id))
+  update(post: Post, request: UpdatePostRequest) {
     return post.update(request.validated())
   }
 
   /** DELETE /api/posts/:post */
   @HttpCode(204)
-  async destroy(@Param('post') id: string) {
-    const post = await Post.findOrFail(Number(id))
+  async destroy(post: Post) {
     await authorize('delete', post)
     await post.delete()
   }
 }
 `)
+  })
+
+  test('--parent=Post: a nested resource, scoped to the post, and the relations both ways', () => {
+    makeModel({ appFolder, name: 'Post', log })
+    output = []
+    const now = new Date(2026, 11, 21, 9, 0, 0)
+    makeModel({
+      appFolder,
+      name: 'Comment',
+      migration: true,
+      factory: true,
+      controller: true,
+      policy: true,
+      requests: true,
+      api: true,
+      parent: 'Post',
+      now,
+      log,
+    })
+    expect(output.slice(-6)).toEqual([
+      "  import { CommentController } from '../src/http/controllers/CommentController.js'",
+      '',
+      "  Route.apiResource('/posts.comments', CommentController)",
+      '',
+      'Then run `marg route:types` (`marg dev` does this for you).',
+      '',
+    ])
+    expect(output).toContain('Added comments() to src/models/Post.ts: this.hasMany(Comment)')
+    const controller = read('src/http/controllers/CommentController.ts')
+    expect(controller).toContain(`  /** GET /api/posts/:post/comments */
+  async index(post: Post) {
+    await authorize('viewAny', Comment)
+    return post.comments().paginate(15)
+  }
+
+  /** POST /api/posts/:post/comments (StoreCommentRequest checks the policy) */
+  store(post: Post, request: StoreCommentRequest) {
+    return post.comments().create(request.validated())
+  }
+
+  /** GET /api/posts/:post/comments/:comment (Marg finds the Comment of the post, or answers 404) */
+  async show(comment: Comment) {`)
+    expect(controller).toContain("import type { Post } from '../../models/Post.js'")
+    expect(read('src/models/Comment.ts')).toContain(
+      "import { Post } from './Post.js'\n\nexport class Comment extends Model<'comments', CommentPolicy> {\n" +
+        '  post() {\n    return this.belongsTo(Post)\n  }\n}\n',
+    )
+    expect(read('src/models/Post.ts')).toContain(
+      "import { Comment } from './Comment.js'\n\nexport class Post extends Model<'posts'> {\n" +
+        '  comments() {\n    return this.hasMany(Comment)\n  }\n}\n',
+    )
+    expect(read('database/migrations/2026_12_21_090000_create_comments_table.ts')).toContain(
+      "      table.id()\n      table.foreignId('post_id').constrained().cascadeOnDelete()\n",
+    )
+    expect(read('database/factories/CommentFactory.ts')).toContain('  postId: Post.factory(),\n')
+    // make:controller too; --parent needs --model.
+    output = []
+    makeController({ appFolder, name: 'NoteController', model: 'Comment', parent: 'Post', log })
+    expect(output).toContain("  Route.apiResource('/posts.notes', NoteController)")
+    expect(read('src/http/controllers/NoteController.ts')).toContain('  async index(post: Post) {')
+    expect(() =>
+      makeController({ appFolder, name: 'XController', api: true, parent: 'Post', log }),
+    ).toThrow('make:controller: --parent needs --model, like --model=Comment --parent=Post.')
   })
 
   test('without a policy, requests say no (no policy to ask); -c alone is a plain controller', () => {
@@ -278,6 +354,8 @@ export class VideoController {
       "  import { VideoController } from '../src/http/controllers/VideoController.js'",
       '',
       "  Route.resource('/videos', VideoController)",
+      '',
+      'Then run `marg route:types` (`marg dev` does this for you).',
       '',
     ])
     expect(() =>
@@ -423,7 +501,7 @@ describe('stub:publish', () => {
     expect(publishStubs({ appFolder, log })).toBe(0)
     expect(readdirSync(join(appFolder, 'stubs')).sort()).toEqual(Object.keys(stubs).sort())
     expect(output).toEqual([
-      'Published 20 stubs to stubs/. The make: commands use them from now on.',
+      'Published 21 stubs to stubs/. The make: commands use them from now on.',
     ])
 
     writeFileSync(
@@ -438,7 +516,7 @@ describe('stub:publish', () => {
     // A second publish keeps the edited stub, unless --force.
     output = []
     publishStubs({ appFolder, log })
-    expect(output[1]).toBe('Kept 20 stubs that were there already (--force writes over them).')
+    expect(output[1]).toBe('Kept 21 stubs that were there already (--force writes over them).')
     expect(read('stubs/model.stub')).toContain('House style')
     publishStubs({ appFolder, force: true, log })
     expect(read('stubs/model.stub')).toBe(stubs['model.stub'])
@@ -460,6 +538,8 @@ describe('the marg command', () => {
     )
     const all = run('make:model', 'Post', '--all')
     expect(all).toContain("  Route.apiResource('/posts', PostController)\n")
+    const nested = run('make:model', 'Comment', '--all', '--parent=Post')
+    expect(nested).toContain("  Route.apiResource('/posts.comments', CommentController)\n")
     expect(read('src/models/Post.ts')).toContain("extends Model<'posts', PostPolicy>")
     // make:model -m updates database/types.ts, so the models type-check at once.
     expect(read('database/types.ts')).toContain('export interface PostsTable {')
@@ -475,11 +555,13 @@ describe('the marg command', () => {
       `${read('routes/api.ts').replace(
         "import { Route } from 'marg/http'\n",
         "import { Route } from 'marg/http'\n" +
+          "import { CommentController } from '../src/http/controllers/CommentController.js'\n" +
           "import { PhotoController } from '../src/http/controllers/PhotoController.js'\n" +
           "import { PostController } from '../src/http/controllers/PostController.js'\n" +
           "import { VideoController } from '../src/http/controllers/VideoController.js'\n",
       )}
 Route.apiResource('/posts', PostController)
+Route.apiResource('/posts.comments', CommentController)
 Route.apiResource('/photos', PhotoController)
 Route.resource('/videos', VideoController)
 `,
@@ -487,6 +569,10 @@ Route.resource('/videos', VideoController)
     expect(run('route:types')).toBe('Wrote routes/types.ts from the routes.\n')
     expect(read('routes/types.ts')).toContain(
       "    'videos.edit': { path: '/api/videos/:video/edit'; parameters: 'video' }\n",
+    )
+    // The bound models, for this.route('post') in UpdatePostRequest.
+    expect(read('routes/types.ts')).toContain(
+      '  interface RouteModels {\n    comment: Comment\n    post: Post\n  }\n',
     )
     run('make:request', 'ImportRequest')
     run('make:middleware', 'EnsureSubscribed')
@@ -516,6 +602,7 @@ Route.resource('/videos', VideoController)
     // Biome: no errors and no warnings (except the factory's unused `fake`, which is yours to use).
     const biome = runNode(appFolder, biomeCommand, [
       'check',
+      'routes/types.ts',
       'src',
       'tests',
       'database/migrations',

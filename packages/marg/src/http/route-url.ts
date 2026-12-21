@@ -6,6 +6,7 @@ import { type LoadedConfig, loadedConfigToken } from '../core/config.js'
 import { currentFacadeRoot } from '../core/facade.js'
 import { currentRequest } from '../core/request-context.js'
 import { TrustedHosts } from '../core/trusted-hosts.js'
+import { isModel } from '../orm/model-meta.js'
 import { editDistance } from './resource.js'
 import type { RouteDefinition } from './route.js'
 
@@ -26,6 +27,28 @@ export interface RouteNames {}
 /** The name of a route in `routes/types.ts`: `'posts.show'`. */
 export type RouteName = keyof RouteNames & string
 
+/**
+ * The models that route parameters bind, by parameter name, for `this.route('post')` in a request
+ * class, `routeModel(request, 'post')` and `.bindBy()`. `routes/types.ts` adds them:
+ *
+ * ```ts
+ * declare module 'marg/http' {
+ *   interface RouteModels {
+ *     post: Post
+ *   }
+ * }
+ * ```
+ */
+// biome-ignore lint/suspicious/noEmptyInterface: routes/types.ts adds the bound models.
+export interface RouteModels {}
+
+/** A route parameter that binds a model, in `routes/types.ts`: `'post'`. */
+export type RouteModelName = keyof RouteModels & string
+
+/** The type error for a parameter that binds no model in `routes/types.ts`. */
+export type UnknownRouteModel<TName extends string> =
+  `No route binds a model to :${TName}. Added the route? Run: marg route:types`
+
 /** What `routes/types.ts` says about a route. */
 interface RouteInfo {
   readonly path: string
@@ -33,6 +56,8 @@ interface RouteInfo {
   readonly parameters: string
   /** The parameters in optional parts of the path (`{/:page}`). */
   readonly optional?: string
+  /** The models its parameters bind: `{ post: Post }`. */
+  readonly models?: object
 }
 
 type InfoOf<TName extends RouteName> = RouteNames[TName] extends RouteInfo
@@ -45,6 +70,19 @@ type OptionalOf<TName extends RouteName> =
   }
     ? Optional
     : never
+
+type ModelsOf<TName extends RouteName> =
+  InfoOf<TName> extends {
+    readonly models: infer Models extends object
+  }
+    ? Models
+    : Record<never, never>
+
+/** A model the route binds to this parameter: `route('posts.show', { post })`. */
+type ModelFor<
+  TName extends RouteName,
+  TParameter extends string,
+> = TParameter extends keyof ModelsOf<TName> ? ModelsOf<TName>[TParameter] : never
 
 /** A value for a route parameter: `{ post: 1 }`. */
 export type RouteParameterValue = string | number
@@ -60,9 +98,10 @@ export type RouteQueryValue =
 
 /** The parameters of a named route; other keys become the query string. */
 export type RouteParameters<TName extends RouteName> = {
-  readonly [Name in RequiredOf<TName>]: RouteParameterValue
-} & { readonly [Name in OptionalOf<TName>]?: RouteParameterValue } & {
-  readonly [key: string]: RouteQueryValue
+  readonly [Name in RequiredOf<TName>]: RouteParameterValue | ModelFor<TName, Name>
+} & { readonly [Name in OptionalOf<TName>]?: RouteParameterValue | ModelFor<TName, Name> } & {
+  // The models are here only so the parameters above fit; a model in the query is refused.
+  readonly [key: string]: RouteQueryValue | ModelsOf<TName>[keyof ModelsOf<TName>]
 }
 
 /** How `route()` writes the URL. */
@@ -71,10 +110,28 @@ export interface RouteUrlOptions {
   readonly absolute?: boolean
 }
 
+type UnionToIntersection<U> = (U extends unknown ? (union: U) => void : never) extends (
+  intersection: infer I,
+) => void
+  ? I
+  : never
+
+/** The one parameter of a route, or `never` when it has none or several. */
+type OnlyParameter<TName extends RouteName> = [RequiredOf<TName>] extends [never]
+  ? never
+  : [RequiredOf<TName>] extends [UnionToIntersection<RequiredOf<TName>>]
+    ? [OptionalOf<TName>] extends [never]
+      ? RequiredOf<TName>
+      : never
+    : never
+
+/** A bare model, for a route with one parameter that binds it: `route('posts.show', post)`. */
+type BareModel<TName extends RouteName> = ModelFor<TName, OnlyParameter<TName>>
+
 /** What `route()` takes after the name: the parameters (needed when the path has some), then options. */
 export type RouteArguments<TName extends RouteName> = [RequiredOf<TName>] extends [never]
   ? [parameters?: RouteParameters<TName>, options?: RouteUrlOptions]
-  : [parameters: RouteParameters<TName>, options?: RouteUrlOptions]
+  : [parameters: RouteParameters<TName> | BareModel<TName>, options?: RouteUrlOptions]
 
 /** The type error for a name that is not in `routes/types.ts`. */
 export type UnknownRouteName<TName extends string> =
@@ -89,6 +146,7 @@ export type UnknownRouteName<TName extends string> =
  *
  * ```ts
  * route('posts.show', { post: 1 })                      // 'http://localhost:3000/api/posts/1'
+ * route('posts.show', { post })                         // a model: its route key (`id`, `routeKey`, `.bindBy()`)
  * route('posts.index', { page: 2 })                     // 'http://localhost:3000/api/posts?page=2'
  * route('posts.show', { post: 1 }, { absolute: false }) // '/api/posts/1'
  * ```
@@ -108,7 +166,8 @@ export function route<const TName extends RouteName | (string & {})>(
         'at the top of a file.',
     )
   }
-  return named.url(name, parameters ?? {}, options ?? {}, origin())
+  const values = (parameters ?? {}) as Readonly<Record<string, unknown>>
+  return named.url(name, values, options ?? {}, origin())
 }
 
 /** In a test, the URL of the app under test (`marg/testing` binds it). @internal */
@@ -134,6 +193,9 @@ function origin() {
   return typeof testUrl === 'string' ? testUrl : appUrl
 }
 
+/** A model class, as `route()` checks it. */
+type ModelClassOf = abstract new (...args: never[]) => object
+
 /** A named route, as `route()` and `marg route:types` use it. */
 export interface NamedRoute {
   readonly name: string
@@ -150,6 +212,8 @@ export interface NamedRoute {
  */
 export class NamedRoutes {
   private readonly routes = new Map<string, NamedRoute & { readonly definition: RouteDefinition }>()
+  /** Route name -> parameter -> the model class it binds (known once the app has started). */
+  private bound = new Map<string, ReadonlyMap<string, ModelClassOf>>()
 
   constructor(definitions: readonly RouteDefinition[]) {
     for (const definition of definitions) {
@@ -179,6 +243,11 @@ export class NamedRoutes {
     }
   }
 
+  /** The model classes the routes bind, so `route()` can refuse a model of another class. @internal */
+  useBindings(bound: ReadonlyMap<string, ReadonlyMap<string, ModelClassOf>>) {
+    this.bound = new Map(bound)
+  }
+
   /** Every named route, in the order the route files name them. */
   list(): NamedRoute[] {
     return [...this.routes.values()].map(({ name, path, parameters, optional }) => ({
@@ -205,9 +274,25 @@ export class NamedRoutes {
           '(and `marg route:types` puts them in routes/types.ts, for the editor).',
       )
     }
+    if (isModel(parameters)) {
+      // A bare model: the route's one parameter (Laravel's `route('posts.show', $post)`).
+      const all = [...named.parameters, ...named.optional]
+      if (all.length !== 1) {
+        throw new Error(
+          `route('${name}'): a bare model fits a route with one parameter; this one has ` +
+            `${all.length === 0 ? 'none' : all.join(', ')}. Pass them by name: route('${name}', ` +
+            `{ ${all.map((key) => `${key}: …`).join(', ')} }).`,
+        )
+      }
+      parameters = { [all[0] as string]: parameters }
+    }
     const given = (key: string) => {
       const value = parameters[key]
       return value !== undefined && value !== null && value !== ''
+    }
+    const parameterValue = (key: string): unknown => {
+      const value = parameters[key]
+      return isModel(value) ? this.routeKeyValue(name, named.definition, key, value) : value
     }
     const missing = named.parameters.filter((key) => !given(key))
     if (missing.length > 0) {
@@ -219,11 +304,11 @@ export class NamedRoutes {
     }
     const path = fillPath(named.path, (key, wildcard) => {
       if (!given(key)) return undefined
-      const value = parameters[key]
+      const value = parameterValue(key)
       if (!isScalar(value) && !(wildcard && Array.isArray(value) && value.every(isScalar))) {
         throw new Error(
           `route('${name}'): the parameter ${key} is ${Array.isArray(value) ? 'a list' : `an ${typeof value}`}. ` +
-            `Pass text or a number, like ${key}.id.`,
+            `Pass text, a number or a model, like ${key}.id.`,
         )
       }
       const parts = Array.isArray(value) ? value : wildcard ? String(value).split('/') : [value]
@@ -247,6 +332,37 @@ export class NamedRoutes {
       .join('&')
     const url = query === '' ? path : `${path}?${query}`
     return options.absolute === false ? url : `${origin}${url}`
+  }
+
+  /**
+   * The value a model gives for a route parameter: the column the route binds by (`.bindBy()`),
+   * else the model's `routeKey` (`id` by default).
+   */
+  private routeKeyValue(
+    name: string,
+    definition: RouteDefinition,
+    key: string,
+    model: object,
+  ): unknown {
+    const modelClass = model.constructor as ModelClassOf & { routeKey?: unknown }
+    const expected = this.bound.get(name)?.get(key)
+    if (expected !== undefined && !(model instanceof expected)) {
+      throw new Error(
+        `route('${name}'): the parameter ${key} is a ${modelClass.name}, but the route binds a ` +
+          `${expected.name} to :${key}. Pass a ${expected.name}.`,
+      )
+    }
+    const column =
+      definition.bindBy?.[key] ??
+      (typeof modelClass.routeKey === 'string' ? modelClass.routeKey : 'id')
+    const value = (model as Record<string, unknown>)[column]
+    if (value === undefined || value === null || value === '') {
+      throw new Error(
+        `route('${name}'): the ${modelClass.name} for ${key} has no ${column}` +
+          (column === 'id' ? ' (it was never saved).' : '.'),
+      )
+    }
+    return typeof value === 'bigint' ? String(value) : value
   }
 }
 

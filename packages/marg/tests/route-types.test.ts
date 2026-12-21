@@ -10,7 +10,7 @@ import { cpSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:net'
 import { join, resolve } from 'node:path'
 import { afterAll, beforeAll, beforeEach, describe, expect, test, vi } from 'vitest'
-import { readNamedRoutes, renderRouteTypes } from '../src/core/route-types-file.js'
+import { readRouteTypes, renderRouteTypes } from '../src/core/route-types-file.js'
 import {
   copyStarter,
   margCommand,
@@ -70,13 +70,75 @@ export {}
 `)
   })
 
-  test.each(['routes-app', 'testing-app'])(
+  test('bound models: imported as types, per route, and per parameter (RouteModels)', () => {
+    const post = { from: '../src/models/Post.js', exportName: 'Post', className: 'Post' }
+    const otherPost = { from: '../src/blog/Post.js', exportName: 'default', className: 'Post' }
+    const comment = {
+      from: '../src/models/Comment.js',
+      exportName: 'Comment',
+      className: 'Comment',
+    }
+    expect(
+      renderRouteTypes(
+        [
+          {
+            name: 'posts.comments.show',
+            path: '/api/posts/:post/comments/:comment',
+            parameters: ['post', 'comment'],
+            optional: [],
+            models: [
+              { parameter: 'post', ...post },
+              { parameter: 'comment', ...comment },
+            ],
+          },
+          { name: 'posts.index', path: '/api/posts', parameters: [], optional: [] },
+        ],
+        [
+          { parameter: 'post', ...post },
+          { parameter: 'comment', ...comment },
+          { parameter: 'post', ...otherPost },
+        ],
+      ),
+    ).toBe(`// The named routes of the app, from routes/api.ts and routes/web.ts (\`marg route:types\`).
+// Generated: do not edit, and commit it. \`marg serve\` updates it when a route changes;
+// \`marg route:types --check\` fails when it is out of date.
+
+import type Post from '../src/blog/Post.js'
+import type { Comment } from '../src/models/Comment.js'
+import type { Post as Post2 } from '../src/models/Post.js'
+
+declare module 'marg/http' {
+  interface RouteNames {
+    'posts.comments.show': {
+      path: '/api/posts/:post/comments/:comment'
+      parameters: 'post' | 'comment'
+      models: { post: Post2; comment: Comment }
+    }
+    'posts.index': { path: '/api/posts'; parameters: never }
+  }
+
+  interface RouteModels {
+    comment: Comment
+    post: Post | Post2
+  }
+}
+`)
+  })
+
+  test('a binding with a problem is reported, not left out of the file', async () => {
+    const appFolder = join(import.meta.dirname, 'fixtures', 'binding-mistakes-app')
+    await expect(readRouteTypes({ directory: appFolder, extension: '.ts' })).rejects.toThrow(
+      'The app cannot start: route model binding has 2 problems.',
+    )
+  })
+
+  test.each(['routes-app', 'testing-app', 'binding-app'])(
     'the fixture %s’s file (the names the tests use) is up to date',
     async (fixture) => {
       const appFolder = join(import.meta.dirname, 'fixtures', fixture)
-      const routes = await readNamedRoutes({ directory: appFolder, extension: '.ts' })
+      const { routes, models } = await readRouteTypes({ directory: appFolder, extension: '.ts' })
       expect(readFileSync(join(appFolder, 'routes/types.ts'), 'utf8')).toBe(
-        renderRouteTypes(routes),
+        renderRouteTypes(routes, models),
       )
     },
   )
@@ -93,8 +155,10 @@ export {}
     })
     vi.stubEnv('APP_ENV', 'local')
     try {
-      const routes = await readNamedRoutes({ directory: appFolder, extension: '.ts' })
-      expect(readFileSync(join(starter, 'routes/types.ts'), 'utf8')).toBe(renderRouteTypes(routes))
+      const { routes, models } = await readRouteTypes({ directory: appFolder, extension: '.ts' })
+      expect(readFileSync(join(starter, 'routes/types.ts'), 'utf8')).toBe(
+        renderRouteTypes(routes, models),
+      )
       // Named like a Laravel starter kit.
       expect(routes.map((route) => route.name).sort()).toEqual([
         'login',
@@ -245,6 +309,41 @@ describe('marg route:types, --check and marg build', () => {
     expect(result.output).toContain("Property 'who' is missing")
   })
 
+  test('marg build shows Marg’s own route and binding errors first (before stale files and tsc)', () => {
+    // A model parameter named unlike the route parameter, on a new named route: routes/types.ts is
+    // stale too, and the method has a TypeScript error.
+    writeFileSync(
+      join(app, 'src/http/controllers/ReportController.ts'),
+      `import type { User } from '../../models/User.js'
+
+export class ReportController {
+  report(item: User) {
+    const wrong: number = 'text'
+    return { item, wrong }
+  }
+}
+`,
+    )
+    writeFileSync(
+      join(app, 'routes/api.ts'),
+      read('routes/api.ts')
+        .replace(
+          "import { Route } from 'marg/http'\n",
+          "import { Route } from 'marg/http'\nimport { ReportController } from '../src/http/controllers/ReportController.js'\n",
+        )
+        .concat("\nRoute.get('/reports/:user', [ReportController, 'report']).name('report')\n"),
+    )
+    const build = runMarg(app, ['build'])
+    expect(build.status).toBe(1)
+    const output = `${build.stdout}${build.stderr}`
+    expect(output).toContain(
+      "ReportController.report, parameter 'item': `User` is a model, so Marg binds it from the " +
+        'route parameter of the same name, but the route GET /api/reports/:user has no :item.',
+    )
+    expect(output).not.toContain('routes/types.ts does not match')
+    expect(output).not.toContain('error TS')
+  })
+
   test('marg build stops when the file does not match the routes', () => {
     nameHello()
     const build = runMarg(app, ['build'])
@@ -382,8 +481,9 @@ test('marg serve writes routes/types.ts when a route gets a name', {
   let output = ''
   for (const stream of [child.stdout, child.stderr]) stream.on('data', (chunk) => (output += chunk))
   try {
+    // The first start must be over before the edit, or its lines count as the restart's.
     await waitFor(
-      () => output.includes('Starting the app'),
+      () => output.includes('The app runs at'),
       () => output,
       child,
     )
@@ -403,7 +503,13 @@ test('marg serve writes routes/types.ts when a route gets a name', {
     // One restart for the change: the new routes/types.ts makes the compiler run again, and the
     // app restarts after that compile only.
     await waitFor(
-      () => output.slice(before).includes('The app runs at'),
+      () => output.slice(before).includes('Files changed. Restarting the app'),
+      () => output,
+      child,
+    )
+    const restarted = output.indexOf('Files changed. Restarting the app', before)
+    await waitFor(
+      () => output.slice(restarted).includes('The app runs at'),
       () => output,
       child,
     )

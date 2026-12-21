@@ -44,7 +44,7 @@ const mistakes = [
     "untyped, parameter 'input': it has no type, so Marg can't fill it. Use a request class (`marg make:request`), or Nest's `@Body()`.",
     "service, parameter 'posts': `PostService` is a class, but not a request class, so Marg can't fill it. A service goes in the constructor: `constructor(private posts: PostService) {}`. For input: use a request class (`marg make:request`), or Nest's `@Query()`.",
     "service, parameter 'moduleRef': `ModuleRef` is a class, but not a request class, so Marg can't fill it. A service goes in the constructor: `constructor(private moduleRef: ModuleRef) {}`. For input: use a request class (`marg make:request`), or Nest's `@Query()`.",
-    "model, parameter 'post': `Post` is a model, and Marg does not load models for you. Use Nest's `@Param('post') id: string`, then `await Post.findOrFail(Number(id))`.",
+    "model, parameter 'post': `Post` is a model, so Marg binds it from the route parameter of the same name, but the route GET /api/model/:id has no :post. It has: id. Name the parameter `id: Post`, or rename the route parameter to :post.",
     "request, parameter 'request': `Request` is not a request class of your app, so Marg can't fill it. Use a request class (`marg make:request`), or Nest's `@Req()` for Express's request.",
     "request, parameter 'form': `FormRequest` is not a request class of your app, so Marg can't fill it. Use a request class (`marg make:request`), or Nest's `@Body()`.",
     "nullable, parameter 'input': `PostInput` is an interface, so Marg can't fill it. Use a request class (`marg make:request`), or Nest's `@Body()`.",

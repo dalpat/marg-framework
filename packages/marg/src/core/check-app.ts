@@ -13,6 +13,7 @@ import {
   checkAllRouteConflicts,
   makeNestController,
 } from './nest-routes.js'
+import { bindingProblems, planRouteBindings } from './route-bindings.js'
 import { loadBootstrapFile } from './start-app.js'
 
 /**
@@ -39,7 +40,7 @@ export async function checkAppParameters(code: AppCode): Promise<readonly string
     checkAllRouteConflicts(routes, controllers)
     const list = await loadInjectionList(code)
     const { policies } = await findPolicies(code, list)
-    const { warnings } = await prepareInjection(
+    const { warnings, methodParameters } = await prepareInjection(
       code,
       app.options.imports ?? [],
       [...controllers],
@@ -47,7 +48,10 @@ export async function checkAppParameters(code: AppCode): Promise<readonly string
       list,
       routes,
     )
-    return warnings
+    const plan = await planRouteBindings(routes, methodParameters)
+    const problem = bindingProblems(plan)
+    if (problem !== undefined) throw problem
+    return [...warnings, ...plan.warnings]
   } finally {
     stopFacadeRoot(facades)
   }

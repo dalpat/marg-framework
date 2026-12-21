@@ -60,6 +60,8 @@ export interface MethodParameter {
   readonly optional: boolean
   /** The app class it is typed with (`request: StorePostRequest`), if any. */
   readonly type: AnyClass | undefined
+  /** Where that class is: its source file (relative to the source folder) and export name. */
+  readonly typeSource?: { readonly file: string; readonly exportName: string }
   /** Its type, when only a request class could fill it (see `NeededType`). */
   readonly needs: NeededType | undefined
   /** `src/http/controllers/PostController.ts: PostController.store`, for messages. */
@@ -149,6 +151,15 @@ export async function prepareInjection(
   return { providers: [...providers], warnings: controllerMethods.warnings, methodParameters }
 }
 
+/**
+ * Reads the parameters of methods (from the source, or the list `marg build` saved) without
+ * preparing anything: for `marg route:types`. @internal
+ */
+export async function readMethodParameters(code: AppCode, list?: InjectionList) {
+  const classes = new AppClasses(code, list ?? (await loadInjectionList(code)))
+  return (target: AnyClass, method: string) => classes.methodParameters(target, method)
+}
+
 interface Need {
   /** The parameter name. */
   readonly name: string
@@ -208,6 +219,9 @@ class AppClasses {
             name: parameter.name,
             optional: parameter.optional === true,
             type: typeof type === 'function' ? (type as AnyClass) : undefined,
+            ...(typeof type === 'function' && parameter.type !== undefined
+              ? { typeSource: parameter.type }
+              : {}),
             needs: parameter.needs,
             where: `${record.file}: ${record.className}.${method}`,
           })

@@ -100,7 +100,7 @@ export class {{ class }} {
 }
 `
 
-const modelApiController = `import { HttpCode, Param } from '@nestjs/common'
+const modelApiController = `import { HttpCode } from '@nestjs/common'
 import { authorize } from 'marg/auth'
 import { {{ model }} } from '../../models/{{ model }}.js'
 import type { {{ storeRequest }} } from '../requests/{{ storeRequest }}.js'
@@ -118,25 +118,61 @@ export class {{ class }} {
     return {{ model }}.create(request.validated())
   }
 
-  /** GET /api/{{ path }}/:{{ parameter }} */
-  async show(@Param('{{ parameter }}') id: string) {
-    const {{ variable }} = await {{ model }}.findOrFail(Number(id))
-    await authorize('view', {{ variable }})
-    return {{ variable }}
+  /** GET /api/{{ path }}/:{{ parameter }} (Marg finds the {{ model }}, or answers 404) */
+  async show({{ parameter }}: {{ model }}) {
+    await authorize('view', {{ parameter }})
+    return {{ parameter }}
   }
 
   /** PUT or PATCH /api/{{ path }}/:{{ parameter }} ({{ updateRequest }} checks the policy) */
-  async update(@Param('{{ parameter }}') id: string, request: {{ updateRequest }}) {
-    const {{ variable }} = await {{ model }}.findOrFail(Number(id))
-    return {{ variable }}.update(request.validated())
+  update({{ parameter }}: {{ model }}, request: {{ updateRequest }}) {
+    return {{ parameter }}.update(request.validated())
   }
 
   /** DELETE /api/{{ path }}/:{{ parameter }} */
   @HttpCode(204)
-  async destroy(@Param('{{ parameter }}') id: string) {
-    const {{ variable }} = await {{ model }}.findOrFail(Number(id))
-    await authorize('delete', {{ variable }})
-    await {{ variable }}.delete()
+  async destroy({{ parameter }}: {{ model }}) {
+    await authorize('delete', {{ parameter }})
+    await {{ parameter }}.delete()
+  }
+}
+`
+
+const nestedModelApiController = `import { HttpCode } from '@nestjs/common'
+import { authorize } from 'marg/auth'
+import { {{ model }} } from '../../models/{{ model }}.js'
+import type { {{ parentModel }} } from '../../models/{{ parentModel }}.js'
+import type { {{ storeRequest }} } from '../requests/{{ storeRequest }}.js'
+import type { {{ updateRequest }} } from '../requests/{{ updateRequest }}.js'
+
+export class {{ class }} {
+  /** GET /api/{{ parentPath }}/:{{ parentParameter }}/{{ path }} */
+  async index({{ parentParameter }}: {{ parentModel }}) {
+    await authorize('viewAny', {{ model }})
+    return {{ parentParameter }}.{{ relation }}().paginate(15)
+  }
+
+  /** POST /api/{{ parentPath }}/:{{ parentParameter }}/{{ path }} ({{ storeRequest }} checks the policy) */
+  store({{ parentParameter }}: {{ parentModel }}, request: {{ storeRequest }}) {
+    return {{ parentParameter }}.{{ relation }}().create(request.validated())
+  }
+
+  /** GET /api/{{ parentPath }}/:{{ parentParameter }}/{{ path }}/:{{ parameter }} (Marg finds the {{ model }} of the {{ parentParameter }}, or answers 404) */
+  async show({{ parameter }}: {{ model }}) {
+    await authorize('view', {{ parameter }})
+    return {{ parameter }}
+  }
+
+  /** PUT or PATCH /api/{{ parentPath }}/:{{ parentParameter }}/{{ path }}/:{{ parameter }} ({{ updateRequest }} checks the policy) */
+  update({{ parameter }}: {{ model }}, request: {{ updateRequest }}) {
+    return {{ parameter }}.update(request.validated())
+  }
+
+  /** DELETE /api/{{ parentPath }}/:{{ parentParameter }}/{{ path }}/:{{ parameter }} */
+  @HttpCode(204)
+  async destroy({{ parameter }}: {{ model }}) {
+    await authorize('delete', {{ parameter }})
+    await {{ parameter }}.delete()
   }
 }
 `
@@ -162,7 +198,7 @@ import { {{ model }} } from '../../models/{{ model }}.js'
 
 export class {{ class }} extends FormRequest {
   authorize() {
-    return this.can('create', {{ model }})
+    return this.inspect('create', {{ model }})
   }
 
   rules() {
@@ -174,12 +210,12 @@ export class {{ class }} extends FormRequest {
 `
 
 const updateRequest = `import { FormRequest } from 'marg/http'
-import { {{ model }} } from '../../models/{{ model }}.js'
 
 export class {{ class }} extends FormRequest {
-  async authorize() {
-    const {{ variable }} = await {{ model }}.findOrFail(Number(this.param('{{ parameter }}')))
-    return this.can('update', {{ variable }})
+  authorize() {
+    // this.route('{{ parameter }}'): the {{ model }} of the URL, the one the controller gets. inspect() keeps
+    // the policy's own message (or 404), like authorize() in the controller.
+    return this.inspect('update', this.route('{{ parameter }}'))
   }
 
   rules() {
@@ -340,6 +376,7 @@ export const stubs = {
   'controller.api.stub': apiController,
   'controller.resource.stub': resourceController,
   'controller.model.api.stub': modelApiController,
+  'controller.model.api.nested.stub': nestedModelApiController,
   'request.stub': request,
   'request.store.stub': storeRequest,
   'request.update.stub': updateRequest,

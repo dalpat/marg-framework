@@ -55,6 +55,11 @@ export abstract class Relation<
     nested: readonly string[],
   ): Promise<void>
 
+  /** @internal The model class it loads (`Comment` for `post.comments()`). */
+  relatedModel(): RelatedClass {
+    return this.related
+  }
+
   /** @internal A fresh query of the related model with this relation's conditions and order. */
   protected relatedQuery(): ModelQuery<AnyModel> {
     const query = new ModelQuery<AnyModel>(this.related, modelMeta(this.related).scopes)
@@ -114,6 +119,11 @@ export class BelongsTo<
   /** @internal The key on this model (camelCase), like `authorId`. */
   keyName(): string {
     return this.key()
+  }
+
+  /** @internal The key on the related model it points to (camelCase), usually `id`. */
+  ownerKeyName(): string {
+    return this.ownerKey
   }
 
   /** Points this model to `model` (sets the key; call `save()` to store it). */

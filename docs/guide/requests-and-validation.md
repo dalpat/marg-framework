@@ -102,8 +102,10 @@ email: rule
 
 ## Inside a request class
 
-`this.user()`, `this.param('post')`, `this.header('user-agent')`, `this.ip()`, `this.can(…)`,
-`this.inspect(…)` (keeps a policy's own message or 404).
+`this.user()`, `this.route('post')` (the bound model, typed: see
+[Route model binding](routing-and-controllers.md#route-model-binding)), `this.param('post')` (the
+text), `this.header('user-agent')`, `this.ip()`, `this.can(…)`, `this.inspect(…)` (keeps a
+policy's own message or 404).
 
 ## Validate anything else
 

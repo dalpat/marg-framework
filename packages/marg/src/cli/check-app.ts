@@ -8,7 +8,9 @@
 import '../core/app-packages.js'
 
 const directory = process.argv[2]
-if (directory === undefined) throw new Error('Usage: node check-app.js <path to dist>')
+if (directory === undefined) throw new Error('Usage: node check-app.js <path to dist> [--quiet]')
+// --quiet: only the errors that stop the app (`marg build` checks again after its compile).
+const quiet = process.argv.includes('--quiet')
 
 const { checkAppParameters } = await import('../core/check-app.js')
 const { InjectionError } = await import('../core/injection.js')
@@ -16,14 +18,14 @@ const { RouteError } = await import('../core/nest-routes.js')
 let exitCode = 0
 try {
   for (const warning of await checkAppParameters({ directory, extension: '.js' })) {
-    console.error(`Warning: ${warning}`)
+    if (!quiet) console.error(`Warning: ${warning}`)
   }
 } catch (error) {
   const message = error instanceof Error ? error.message : String(error)
   if (error instanceof InjectionError || error instanceof RouteError) {
     console.error(`\n${message}`)
     exitCode = 3
-  } else {
+  } else if (!quiet) {
     // For example a config value that only the production server has. Start-up checks it all again.
     console.error(`Warning: Marg could not check the parameters of your controllers: ${message}`)
   }

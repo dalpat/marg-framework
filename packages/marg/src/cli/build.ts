@@ -3,8 +3,14 @@ import { existsSync, readFileSync, rmSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { dirname, join, relative } from 'node:path'
 import { frontendBuildFolder } from '../vite/index.js'
+import { prepareAppCode } from './app-commands.js'
 import { findViteConfig } from './dev.js'
 import { findTypeScriptCompiler, outputFolder } from './serve.js'
+
+export interface BuildOptions {
+  /** The start-up check to run (default: `check-app.js` next to this file). For Marg's tests. */
+  readonly checkAppScript?: string
+}
 
 /**
  * `marg build`: checks that `database/types.ts` matches the migrations and `routes/types.ts` the
@@ -15,10 +21,19 @@ import { findTypeScriptCompiler, outputFolder } from './serve.js'
  * never reads (or parses) the source. It then checks that every parameter can be filled, like
  * start-up does. With a frontend (a `vite.config.ts`), Vite then builds it into `public/build/`.
  */
-export async function build(appFolder: string, log: (line: string) => void = console.log) {
+export async function build(
+  appFolder: string,
+  log: (line: string) => void = console.log,
+  options: BuildOptions = {},
+) {
+  const checkApp = options.checkAppScript ?? join(import.meta.dirname, 'check-app.js')
   if (!existsSync(join(appFolder, 'bootstrap', 'app.ts'))) {
     throw new Error('Run `marg build` inside a Marg app (a folder with bootstrap/app.ts).')
   }
+
+  // Marg's own checks first (routes, parameters, route model binding), on a quick compile: their
+  // messages say what to fix, and a stale routes/types.ts or a type error often follows from them.
+  checkAppFirst(appFolder, checkApp)
 
   // Like a lock file check: database/types.ts must match the migrations.
   const { useTypeScriptSource } = await import('./app-source.js')
@@ -58,18 +73,7 @@ export async function build(appFolder: string, log: (line: string) => void = con
   )
 
   // Parameters nothing fills would stop the app when it starts in production: say it now.
-  const checked = spawnSync(
-    process.execPath,
-    [
-      '--enable-source-maps',
-      join(import.meta.dirname, 'check-app.js'),
-      join(appFolder, outputFolder),
-    ],
-    { cwd: appFolder, stdio: 'inherit' },
-  )
-  if (checked.status === 3) {
-    throw new Error('The built app would not start. Fix this and run `marg build` again.')
-  }
+  runCheckApp(appFolder, checkApp, join(appFolder, outputFolder), [])
 
   // The frontend (when the app has one): Vite writes it to public/build/.
   if (findViteConfig(appFolder) !== undefined) {
@@ -83,6 +87,42 @@ export async function build(appFolder: string, log: (line: string) => void = con
       )
     }
     log(`Built the frontend in ${frontendBuildFolder}/.`)
+  }
+}
+
+/**
+ * Runs the start-up checks (`check-app.js`) on the app compiled without a type check, so their
+ * errors come before staleness and TypeScript errors. Stops `marg build` when the app would not
+ * start.
+ */
+function checkAppFirst(appFolder: string, checkApp: string) {
+  const prepared = prepareAppCode(appFolder)
+  if (prepared === undefined) return
+  try {
+    runCheckApp(appFolder, checkApp, prepared.code.directory, ['--quiet'])
+  } finally {
+    prepared.cleanup()
+  }
+}
+
+/**
+ * Runs `check-app.js` on compiled code. Exit code 3: the app would not start. Any other failure
+ * (the file is missing, it crashed) also stops the build: the checks are never skipped quietly.
+ */
+function runCheckApp(appFolder: string, checkApp: string, code: string, flags: string[]) {
+  const checked = spawnSync(process.execPath, ['--enable-source-maps', checkApp, code, ...flags], {
+    cwd: appFolder,
+    stdio: 'inherit',
+  })
+  if (checked.status === 3) {
+    throw new Error('The app would not start. Fix this and run `marg build` again.')
+  }
+  if (checked.status !== 0) {
+    const why = checked.error?.message ?? `exit code ${checked.status ?? checked.signal}`
+    throw new Error(
+      `marg build could not run Marg's start-up checks (${why}) with ${checkApp}. ` +
+        'The build stops rather than skip them: fix the error above, or reinstall marg.',
+    )
   }
 }
 

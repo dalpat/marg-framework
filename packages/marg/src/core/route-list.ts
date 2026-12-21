@@ -12,9 +12,11 @@ import { Clock, clockToken } from './clock.js'
 import { loadConfig, loadedConfigToken } from './config.js'
 import { type AppCode, findControllers, loadRoutes } from './discovery.js'
 import { startFacadeRoot, stopFacadeRoot } from './facade.js'
+import { readMethodParameters } from './injection.js'
 import { methodMiddleware } from './middleware-chain.js'
 import { readNestModules } from './nest-modules.js'
 import { applyRoutesToControllers, makeNestController } from './nest-routes.js'
+import { planRouteBindings } from './route-bindings.js'
 import { compareRoutePaths } from './route-conflicts.js'
 import { loadBootstrapFile } from './start-app.js'
 
@@ -41,6 +43,17 @@ export interface RouteListEntry {
   readonly kind: 'web' | 'api'
   /** The path is in `createApp({ csrf: { except } })`: it skips the CSRF check. */
   readonly csrfExcept: boolean
+  /** Route model binding: each bound parameter, its model and the column it is looked up by. */
+  readonly bindings?: readonly RouteListBinding[]
+  /** `false` after `.withoutScopedBindings()`: nested models are not checked. */
+  readonly scopedBindings?: false
+}
+
+/** One bound route parameter: `{ parameter: 'post', model: 'Post', column: 'slug' }`. */
+export interface RouteListBinding {
+  readonly parameter: string
+  readonly model: string
+  readonly column: string
 }
 
 const methodOrder = ['GET', 'HEAD', 'POST', 'PUT', 'PUT|PATCH', 'PATCH', 'DELETE', 'OPTIONS']
@@ -66,6 +79,19 @@ export async function listRoutes(code: AppCode): Promise<RouteListEntry[]> {
     const routes = await loadRoutes(code)
     const appMiddleware = app.options.middleware ?? {}
     const patchToo = applyRoutesToControllers(routes, appMiddleware)
+    // Route model binding, as start-up plans it (its mistakes are start-up's to report).
+    const plan = await planRouteBindings(routes, await readMethodParameters(code))
+    const bound = new Map(
+      plan.routes.map(({ route, bindings }) => [
+        `${route.method} ${route.path}`,
+        bindings.map(({ parameter, model, column }) => ({ parameter, model: model.name, column })),
+      ]),
+    )
+    const unscoped = new Set(
+      routes
+        .filter((route) => route.scopeBindings === false)
+        .map((route) => `${route.method} ${route.path}`),
+    )
     const names = new Map<string, string>(
       routes.flatMap((route) =>
         route.name === undefined ? [] : [[`${route.method} ${route.path}`, route.name] as const],
@@ -87,7 +113,9 @@ export async function listRoutes(code: AppCode): Promise<RouteListEntry[]> {
       makeNestController(controller)
       for (const entry of controllerRoutes(controller, global, csrfExcept)) {
         const withName = (method: string) => {
-          const name = names.get(`${method.split('|')[0]} ${entry.path}`)
+          const key = `${method.split('|')[0]} ${entry.path}`
+          const name = names.get(key)
+          const bindings = bound.get(key)
           const { path, action, middleware, kind, csrfExcept } = entry
           return {
             method,
@@ -97,6 +125,8 @@ export async function listRoutes(code: AppCode): Promise<RouteListEntry[]> {
             middleware,
             kind,
             csrfExcept,
+            ...(bindings === undefined ? {} : { bindings }),
+            ...(unscoped.has(key) ? { scopedBindings: false as const } : {}),
           }
         }
         // A resource's update(): Express sends PATCH to it too. One row, like Laravel's.

@@ -43,6 +43,8 @@ export function columnType(column: ColumnState, family: SqlFamily): string {
       return { pgsql: 'timestamp(0) without time zone', mysql: 'timestamp', sqlite: 'datetime' }[
         family
       ]
+    case 'uuid':
+      return { pgsql: 'uuid', mysql: 'char(36)', sqlite: 'text' }[family]
     case 'json':
       // SQLite has no JSON type, but keeps the declared name, so models know to parse the text.
       return 'json'

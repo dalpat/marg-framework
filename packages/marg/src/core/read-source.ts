@@ -41,6 +41,11 @@ export function saveInjectionList(code: AppCode) {
   return file
 }
 
+/** The folder that holds the app's `src/` (the tsconfig `rootDir`): list paths are relative to it. */
+export function sourceDirectory(code: AppCode) {
+  return findSource(code).directory
+}
+
 interface Source {
   /** The folder that holds `src/` (the tsconfig `rootDir`). Paths in the list are relative to it. */
   readonly directory: string

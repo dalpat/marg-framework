@@ -73,6 +73,12 @@ import {
   routeMiddleware,
 } from './nest-routes.js'
 import { trackRequests } from './request-context.js'
+import {
+  applyRouteBindings,
+  bindingProblems,
+  boundModelsByName,
+  planRouteBindings,
+} from './route-bindings.js'
 import { TrustedHosts } from './trusted-hosts.js'
 
 export interface StartOptions {
@@ -250,13 +256,15 @@ async function bootApp(bootstrapFile: string, mode: BootMode, testing: TestingSt
     const routes = http === undefined ? [] : await loadRoutes(code)
     const appMiddleware = app.options.middleware ?? {}
     let patchToo: ReadonlySet<string> = new Set()
+    let namedRoutes: NamedRoutes | undefined
     if (http === undefined) {
       // A command can use route() too: the route files are read for their names only. If they
       // fail to load, only route() says so.
       facades.bind(NamedRoutes, await namedRoutesForCommands(code))
     } else {
       // Two routes with one name stop start-up here.
-      facades.bind(NamedRoutes, new NamedRoutes(routes))
+      namedRoutes = new NamedRoutes(routes)
+      facades.bind(NamedRoutes, namedRoutes)
       facades.bind(
         TrustedHosts,
         new TrustedHosts(
@@ -333,6 +341,15 @@ async function bootApp(bootstrapFile: string, mode: BootMode, testing: TestingSt
     for (const warning of injection.warnings) logger.write('warning', warning, undefined, 'Marg')
     // `store(request: StorePostRequest)`: the request class comes from the parameter's type.
     await applyFormRequests(controllers, injection)
+    // `show(post: Post)` on /posts/:post: route model binding (the models load per request).
+    if (http !== undefined) {
+      const bindings = await planRouteBindings(routes, injection.methodParameters)
+      const problem = bindingProblems(bindings)
+      if (problem !== undefined) throw problem
+      for (const warning of bindings.warnings) logger.write('warning', warning, undefined, 'Marg')
+      applyRouteBindings(bindings)
+      namedRoutes?.useBindings(boundModelsByName(bindings))
+    }
     const authorizer = new Authorizer(
       app.options.authorization,
       await guestMethods(policies as readonly Type[], injection),

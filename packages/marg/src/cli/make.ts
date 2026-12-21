@@ -6,7 +6,7 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join, relative } from 'node:path'
 import { resourceParameter } from '../http/resource.js'
-import { camelCase, snakeCase, tableForClass } from '../orm/naming.js'
+import { camelCase, plural, snakeCase, tableForClass } from '../orm/naming.js'
 import { renderStub, type StubName, sortImports } from './stubs.js'
 
 /** What every `make:` command takes. */
@@ -44,6 +44,12 @@ export interface MakeModelOptions extends MakeOptions {
   readonly requests?: boolean
   /** `--api`: the controller is an API controller (with requests and a policy). */
   readonly api?: boolean
+  /**
+   * `--parent=Post`: nested under posts (`/posts/:post/comments`): the controller lists and
+   * creates through `post.comments()`, the migration has `post_id`, and both models get their
+   * relation. Needs `--api` (or `--all`).
+   */
+  readonly parent?: string
   /** The time in the migration's file name. Default: now. */
   readonly now?: Date
 }
@@ -65,6 +71,13 @@ export function makeModel(options: MakeModelOptions): string[] {
   const policy = options.policy === true || api
   const linkPolicyFile = policy || policyThere
   const requests = options.requests === true || api
+  if (options.parent !== undefined && !api) {
+    throw new Error(
+      'make:model: --parent needs --api (or --all): it makes a nested API controller.',
+    )
+  }
+  const parent =
+    options.parent === undefined ? undefined : parentNames(options.parent, `${model}Controller`)
 
   const files: PlannedFile[] = []
   const plan = (file: string, stub: StubName, values: Record<string, string>) => {
@@ -74,10 +87,16 @@ export function makeModel(options: MakeModelOptions): string[] {
     class: model,
   })
   if (options.migration === true) {
-    files.push(migrationFile(options, `create_${table}_table`, { create: table }))
+    const file = migrationFile(options, `create_${table}_table`, { create: table })
+    files.push(parent === undefined ? file : { ...file, text: withParentColumn(file.text, parent) })
   }
   if (options.factory === true) {
     plan(join('database', 'factories', `${model}Factory.ts`), 'factory.stub', {})
+    if (parent !== undefined) {
+      const last = files.length - 1
+      const factoryFile = files[last] as PlannedFile
+      files[last] = { ...factoryFile, text: withParentFactory(factoryFile.text, parent) }
+    }
   }
   if (options.seed === true) {
     plan(join('database', 'seeders', `${model}Seeder.ts`), 'seeder.stub', {})
@@ -102,16 +121,106 @@ export function makeModel(options: MakeModelOptions): string[] {
   if (options.controller === true || api) {
     plan(
       join('src', 'http', 'controllers', `${controller}.ts`),
-      api ? 'controller.model.api.stub' : 'controller.stub',
-      { class: controller, ...routeNames(controller) },
+      parent !== undefined
+        ? 'controller.model.api.nested.stub'
+        : api
+          ? 'controller.model.api.stub'
+          : 'controller.stub',
+      { class: controller, ...routeNames(controller), ...parent },
     )
   }
 
   const written = writeFiles(options, files)
+  if (parent !== undefined) linkParent(options.appFolder, model, parent, log)
   // A plain controller (-c without --api) has no resource methods yet: a resource line would
   // make no routes.
-  if (api) printRoutes(log, controller, 'apiResource')
+  if (api) printRoutes(log, controller, 'apiResource', parent?.parentPath)
   return written
+}
+
+/** The names a nested controller uses: `--parent=Post` for `CommentController`. */
+function parentNames(parent: string, controller: string) {
+  const parentModel = className(parent, '--parent', 'Post')
+  const parentPath = tableForClass(parentModel).replaceAll('_', '-')
+  return {
+    parentModel,
+    parentPath,
+    parentParameter: resourceParameter(parentPath),
+    // The relation route model binding looks the child up through: post.comments().
+    relation: plural(routeNames(controller).parameter),
+  }
+}
+
+type ParentNames = ReturnType<typeof parentNames>
+
+/** A create migration with the parent's key: `table.foreignId('post_id')`, after `table.id()`. */
+function withParentColumn(text: string, parent: ParentNames) {
+  const column = `${snakeCase(parent.parentParameter)}_id`
+  return text.replace(
+    /^( *)table\.id\(\)\n/m,
+    (line, indent: string) =>
+      `${line}${indent}table.foreignId('${column}').constrained().cascadeOnDelete()\n`,
+  )
+}
+
+/** A factory that makes the parent too: `postId: Post.factory()`. */
+function withParentFactory(text: string, parent: ParentNames) {
+  if (!text.includes('  //\n')) return text
+  const field = `  ${parent.parentParameter}Id: ${parent.parentModel}.factory(),\n`
+  const withImport = text.replace(
+    /^(import [^\n]+\n)(?!import )/m,
+    `$1import { ${parent.parentModel} } from '../../src/models/${parent.parentModel}.js'\n`,
+  )
+  return sortImports(withImport.replace('  //\n', field))
+}
+
+/**
+ * Gives both models their relation, for the nested route: `comment.post()` (belongsTo) and
+ * `post.comments()` (hasMany), when a model still has its new, empty body. Otherwise prints what
+ * to add.
+ */
+function linkParent(
+  appFolder: string,
+  child: string,
+  parent: ParentNames,
+  log: (line: string) => void,
+) {
+  addRelation(
+    appFolder,
+    child,
+    parent.parentParameter,
+    `this.belongsTo(${parent.parentModel})`,
+    parent.parentModel,
+    log,
+  )
+  addRelation(appFolder, parent.parentModel, parent.relation, `this.hasMany(${child})`, child, log)
+}
+
+function addRelation(
+  appFolder: string,
+  model: string,
+  name: string,
+  body: string,
+  related: string,
+  log: (line: string) => void,
+) {
+  const path = join('src', 'models', `${model}.ts`)
+  const file = join(appFolder, path)
+  const method = `  ${name}() {\n    return ${body}\n  }\n`
+  const text = existsSync(file) ? readFileSync(file, 'utf8') : undefined
+  if (text !== undefined && new RegExp(`\\b${name}\\s*\\(`).test(text)) return
+  if (text === undefined || text.split('\n  //\n}').length !== 2) {
+    log(`Note: add to ${path}: ${name}() { return ${body} }`)
+    return
+  }
+  const lines = text.replace('\n  //\n}', `\n${method}}`).split('\n')
+  let lastImport = -1
+  lines.forEach((line, index) => {
+    if (/^import .* from '[^']+'$/.test(line)) lastImport = index
+  })
+  lines.splice(lastImport + 1, 0, `import { ${related} } from './${related}.js'`)
+  writeFileSync(file, sortImports(lines.join('\n')))
+  log(`Added ${name}() to ${path}: ${body}`)
 }
 
 /** The names a model's templates use: `Post` gives `post`, `posts`, `PostPolicy`, … */
@@ -139,6 +248,8 @@ export interface MakeControllerOptions extends MakeOptions {
   readonly resource?: boolean
   /** `--model=Post`: an API controller for this model (with its requests and policy). */
   readonly model?: string
+  /** `--parent=Post` (with `--model`): nested under posts, listing and creating through it. */
+  readonly parent?: string
 }
 
 /**
@@ -162,6 +273,9 @@ export function makeController(options: MakeControllerOptions): string[] {
     )
   }
 
+  if (options.parent !== undefined && options.model === undefined) {
+    throw new Error('make:controller: --parent needs --model, like --model=Comment --parent=Post.')
+  }
   if (options.model === undefined) {
     const stub: StubName =
       options.resource === true
@@ -202,17 +316,19 @@ export function makeController(options: MakeControllerOptions): string[] {
   missing(join('src', 'policies', `${names.policy}.ts`), 'policy.model.stub', {
     class: names.policy,
   })
+  const parent = options.parent === undefined ? undefined : parentNames(options.parent, controller)
   files.push({
     file,
-    text: renderStub(options.appFolder, 'controller.model.api.stub', {
-      ...names,
-      class: controller,
-      ...routeNames(controller),
-    }),
+    text: renderStub(
+      options.appFolder,
+      parent === undefined ? 'controller.model.api.stub' : 'controller.model.api.nested.stub',
+      { ...names, class: controller, ...routeNames(controller), ...parent },
+    ),
   })
   const written = writeFiles(options, files)
   linkPolicy(options.appFolder, model, names.policy, log)
-  printRoutes(log, controller, 'apiResource')
+  if (parent !== undefined) linkParent(options.appFolder, model, parent, log)
+  printRoutes(log, controller, 'apiResource', parent?.parentPath)
   return written
 }
 
@@ -229,14 +345,20 @@ function printRoutes(
   log: (line: string) => void,
   controller: string,
   kind: 'resource' | 'apiResource',
+  parentPath?: string,
 ) {
-  const { path } = routeNames(controller)
+  const { path: own } = routeNames(controller)
+  // Nested under the parent: '/posts.comments' gives /posts/:post/comments/:comment.
+  const path = parentPath === undefined ? own : `${parentPath}.${own}`
   log('')
   log('Add the routes to routes/api.ts:')
   log('')
   log(`  import { ${controller} } from '../src/http/controllers/${controller}.js'`)
   log('')
   log(`  Route.${kind}('/${path}', ${controller})`)
+  log('')
+  // routes/types.ts then has the route's names and models (this.route('post') is typed by it).
+  log('Then run `marg route:types` (`marg dev` does this for you).')
   log('')
 }
 

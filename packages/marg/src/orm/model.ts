@@ -54,6 +54,8 @@ export interface ModelStatics {
   timestamps: boolean
   /** Fields left out of JSON: `static override hidden = ['password', 'rememberToken']`. */
   hidden: readonly string[]
+  /** The column route model binding looks up (`/posts/:post`), and `route()` puts in URLs. */
+  routeKey: string
 }
 
 type Key = string | number
@@ -84,6 +86,12 @@ class ModelBase<T extends TableName, Policy = never> {
   static timestamps = true
   /** Fields left out of JSON, like Laravel's `$hidden`. */
   static hidden: readonly string[] = []
+  /**
+   * The column a route parameter is looked up by (`/posts/:post` in `show(post: Post)`), and the
+   * one `route('posts.show', { post })` puts in the URL: `static override routeKey = 'slug'`.
+   * Like Laravel's `getRouteKeyName()`. Default: `id`.
+   */
+  static routeKey = 'id'
 
   /** A new model, not saved yet: `new Post({ title: 'Hello' })`, then `await post.save()`. */
   constructor(attributes?: Partial<NewAttributes<T>>) {

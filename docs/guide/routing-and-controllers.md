@@ -28,6 +28,8 @@ Route.group({ middleware: ['auth'] }, () => {
 - An optional parameter is a part in braces: `Route.get('/reports{/:year}', …)` takes `/reports`
   and `/reports/2026` (`:year?` is refused: Express 5 does not take it). `route('reports')` leaves
   the part out; `route('reports', { year: 2026 })` fills it.
+- Parameters are `:name`. Laravel's `{name}` is refused ("write :name, not {name}"): in
+  Express it would be plain text, matching only `/greet/name`.
 - Every `@Param('x')` of a routed method must be a parameter of each of its paths, or the app
   does not start (it would be `undefined`).
 
@@ -58,17 +60,17 @@ Route.apiResource('/posts', PostController) // an API: no create and edit
 Route.resource('/photos', PhotoController) // all seven
 ```
 
-| Method     | Path                | Method of the controller | Name           |
-| ---------- | ------------------- | ------------------------ | -------------- |
-| GET        | `/posts`            | `index`                  | `posts.index`  |
-| GET        | `/posts/create`     | `create` (not API)       | `posts.create` |
-| POST       | `/posts`            | `store`                  | `posts.store`  |
-| GET        | `/posts/:post`      | `show`                   | `posts.show`   |
-| GET        | `/posts/:post/edit` | `edit` (not API)         | `posts.edit`   |
-| PUT, PATCH | `/posts/:post`      | `update`                 | `posts.update` |
+| Method     | Path                | Method of the controller | Name            |
+| ---------- | ------------------- | ------------------------ | --------------- |
+| GET        | `/posts`            | `index`                  | `posts.index`   |
+| GET        | `/posts/create`     | `create` (not API)       | `posts.create`  |
+| POST       | `/posts`            | `store`                  | `posts.store`   |
+| GET        | `/posts/:post`      | `show`                   | `posts.show`    |
+| GET        | `/posts/:post/edit` | `edit` (not API)         | `posts.edit`    |
+| PUT, PATCH | `/posts/:post`      | `update`                 | `posts.update`  |
+| DELETE     | `/posts/:post`      | `destroy`                | `posts.destroy` |
 
 A resource needs at least one of these methods (a typo like `destory()` is an error too).
-| DELETE | `/posts/:post` | `destroy` | `posts.destroy` |
 
 - Only the methods the controller has get a route. Add `destroy()` later, and its route is there.
 - The parameter is the singular of the path: `/posts` → `:post`, `/blog-posts` → `:blogPost`.
@@ -77,7 +79,14 @@ A resource needs at least one of these methods (a typo like `destory()` is an er
 - Nested: `Route.apiResource('/posts.comments', CommentController)` →
   `/posts/:post/comments/:comment`, named `posts.comments.index` and so on. `.shallow()` makes
   show, update and destroy `/comments/:comment` (named `comments.show`).
-- `.parameters({ posts: 'article' })` renames a parameter (then use `@Param('article')`).
+- Make a nested one with `marg make:model Comment --all --parent=Post` (or
+  `make:controller CommentController --model=Comment --parent=Post`): `index(post: Post)` lists
+  `post.comments()`, `store(post: Post, …)` creates through it, the migration gets `post_id`, and
+  both models get their relation. It prints the nested route line.
+- A nested resource's `index` or `store` that does not take the parent model lists or creates
+  for every parent (Laravel's trap), so start-up warns, naming the method and the fix. It is
+  only a warning: listing them all can be what you want.
+- `.parameters({ posts: 'article' })` renames a parameter (then `show(article: Post)`).
 - Two resources with one name (`/posts` in `api.ts` and in `web.ts`): put one in
   `Route.group({ name: 'api.' }, …)`.
 - `marg make:controller PhotoController --resource` (or `--api`) writes the methods and prints the
@@ -103,7 +112,9 @@ route('posts.show', { post: 1 }, { absolute: false }) // '/api/posts/1'
   below), else from `APP_URL`; outside a request (a command), `APP_URL`; in a test, the URL of
   the app under test (so `assertJsonPath('url', route(…))` matches).
 - Parameters the path does not use become the query string. Values are text, numbers or booleans
-  (lists of them in the query): pass `post.id`, not the model. `.` and `..` are encoded (`%2E`).
+  (lists of them in the query). For a path parameter, a model works too: `route('posts.show',
+  { post })` uses its route key (see [Route model binding](#route-model-binding)). `.` and `..`
+  are encoded (`%2E`).
 - Optional parts (`{/:year}`) are left out when the parameter is missing.
 - Typed: a wrong name, or a missing or wrong parameter, is a TypeScript error. The names come
   from `routes/types.ts`, which `marg serve` and `marg dev` keep up to date (run
@@ -297,7 +308,9 @@ Inside, all of a route's middleware is one Nest interceptor:
 1. Guards: Marg's login check first (so `Auth.user()` works), then Nest's guards
    (`@UseGuards()`, the app's `APP_GUARD`s). When a route has such guards, its `auth` or `guest`
    check also runs before them, so a guard that reads `request.user` never meets a guest.
-2. Middleware, in the order above (`auth` and `guest` too).
+2. Middleware, in the order above (`auth` and `guest` too). Route model binding loads the
+   route's models in this list, right after its last `auth`, `guest` or Throttle (see
+   [Route model binding](#route-model-binding)).
 3. Nest's own interceptors (`@UseInterceptors()`).
 4. Request classes: `authorize()`, then validation. So a guest gets 401 from `auth`, not 422.
 5. The controller.
@@ -430,7 +443,7 @@ A controller is a plain class. What a method returns is sent as JSON.
 
 ```ts
 // src/http/controllers/PostController.ts
-import { HttpCode, Param } from '@nestjs/common'
+import { HttpCode } from '@nestjs/common'
 import { Post } from '../../models/Post.js'
 
 export class PostController {
@@ -438,13 +451,12 @@ export class PostController {
     return Post.query().latest().paginate(15)
   }
 
-  async show(@Param('post') id: string) {
-    return Post.findOrFail(Number(id)) // not found: 404
+  show(post: Post) {
+    return post // /posts/:post: Marg found it (or answered 404)
   }
 
   @HttpCode(204)
-  async destroy(@Param('post') id: string) {
-    const post = await Post.findOrFail(Number(id))
+  async destroy(post: Post) {
     await post.delete()
   }
 }
@@ -456,10 +468,74 @@ export class PostController {
   `--resource` for all seven, `--model=Post` for a full API controller with requests and a
   policy). `create` and `edit` give what a form needs (an API has no HTML forms to show).
 - Extending `Controller` from `marg/http` is optional.
-- Route parameters: Nest's `@Param('post')`. `@Query()` and `@Body()` work too.
+- Route parameters: a model by its type and name (below); a plain value with Nest's
+  `@Param('post')`. `@Query()` and `@Body()` work too.
 - Status codes: `POST` answers 201, the rest 200. Change it with Nest's `@HttpCode(204)`.
 - Errors: throw Nest's exceptions (`NotFoundException`, `ForbiddenException`, …).
   `TooManyRequestsException` (429) is in `marg/http`.
+
+## Route model binding
+
+A parameter typed with a model, and named like a route parameter, gets that model, like
+Laravel's implicit binding:
+
+```ts
+// routes/api.ts
+Route.apiResource('/posts', PostController)
+Route.apiResource('/posts.comments', CommentController) // /posts/:post/comments/:comment
+
+// src/http/controllers/PostController.ts
+show(post: Post) {
+  return post // GET /api/posts/5: the post with id 5
+}
+update(post: Post, request: UpdatePostRequest) {
+  return post.update(request.validated())
+}
+```
+
+- **No row, or a value no row can have** (`/posts/abc`, `/posts/1.5`, a number too big): 404
+  `{ "message": "No Post found." }`, the same as `findOrFail()` (without the value). A value that
+  can't match runs no query, so PostgreSQL never fails on it.
+- **Another column:** for the whole model, `static override routeKey = 'slug'` on the model (see
+  [Models](models-and-migrations.md#models)). For one route or resource,
+  `.bindBy({ post: 'slug' })`. Integer, decimal, UUID (`table.uuid()`) and text columns work.
+- **Case:** PostgreSQL and SQLite compare text exactly. MySQL's default collation ignores case and
+  accents, so `/posts/HELLO` finds `hello` there, like Laravel on MySQL. A UUID matches in any
+  case on PostgreSQL (its `uuid` type) and MySQL.
+- **Nested routes are always checked:** on `/posts/:post/comments/:comment`, the comment must
+  belong to the post, else 404, also when the method takes only the comment
+  (`show(comment: Comment)`, as the generators write it) or reads `:post` with `@Param()`. Each
+  bound model is checked against the path parameter right before it, all the way up
+  (`/users/:user/posts/:post/comments/:comment`: comment in post, post in user). Marg loads that
+  parent too (a missing or impossible one is a 404) and finds the link through the parent's
+  `comments()` relation (Laravel's way), else the child's `post()` belongsTo. A parent the method
+  does not take is found through the child's belongsTo named after it (`comment.post()`). No
+  relation: the app does not start, and says to add one or to turn the check off with
+  `.withoutScopedBindings()` on the route or resource.
+- **Shallow routes** (`/comments/:comment`) have no parent in the URL: nothing to check.
+- **The name must match:** `show(item: Post)` on `/posts/:post` stops start-up (and
+  `marg build`) with the route and the parameters it has. Rename one of them (for a resource:
+  `.parameters({ posts: 'item' })`).
+- **What is bound:** a parameter is bound when the method takes its model, or when a model after
+  it on the same route does (its parent, above), like Laravel. Nothing else: on
+  `POST /posts/:post/comments` with `store(request: StoreCommentRequest)`, `:post` is plain text
+  (`this.param('post')`), and `this.route('post')` or `routeModel(request, 'post')` there is an
+  error that says so. Take `post: Post` to bind it.
+- **When:** right after the route's `auth`, `guest` and Throttle middleware (first, when it has
+  none). So a guest gets 401 and a limited client 429 before any lookup, and request classes
+  (`this.route('post')` in `authorize()` and `rules()`) see the model. Middleware listed after
+  those can read every bound model, parents too, with `routeModel(request, 'post')` from
+  `marg/http`; before, it is an error that says so.
+- **Once:** each model is loaded once per request; the controller, its request class and the
+  middleware share it.
+- `route('posts.show', { post })` puts the model's route key in the URL (the route's `.bindBy()`
+  column if it has one); for a route with one parameter, `route('posts.show', post)` works too.
+  A model of another class is a TypeScript error.
+- The models and their names are typed from `routes/types.ts` (`this.route('post')`,
+  `routeModel()`, `.bindBy()`), which `marg dev` and `marg serve` keep up to date (else run
+  `marg route:types`).
+- `marg route:list` shows what each route binds: `:post(slug)` when not by id, and `not scoped`.
+- Nest's own `@Controller()` routes follow Nest's rules: no binding there. Use `@Param()`.
 
 ## Request classes as parameters
 
@@ -471,9 +547,10 @@ store(request: StorePostRequest) {
 }
 ```
 
-Every parameter needs something that fills it: a request class or a Nest decorator (`@Param()`,
-`@Query()`, `@Body()`, your own). A parameter nothing fills (an interface, `id: string` without
-`@Param('id')`, a service) stops start-up and `marg build`, with a message that says what to use.
+Every parameter needs something that fills it: a request class, a model (route model binding) or
+a Nest decorator (`@Param()`, `@Query()`, `@Body()`, your own). A parameter nothing fills (an
+interface, `id: string` without `@Param('id')`, a service) stops start-up and `marg build`, with a
+message that says what to use.
 One that may be missing (`page?: string`, `page = '1'`) is fine.
 
 More in [Requests and validation](requests-and-validation.md).

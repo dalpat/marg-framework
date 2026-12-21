@@ -38,6 +38,7 @@ marg make:model Post --all          # model + migration, factory, seeder, policy
 marg make:model Post -mfsc          # pick: -m migration, -f factory, -s seeder, -c controller,
                                     #       -p policy, -R requests (Store/UpdatePostRequest), --api
 marg make:controller PostController --api      # or --resource, --model=Post; prints the route line
+marg make:model Comment --all --parent=Post     # nested /posts/:post/comments, scoped to the post
 marg make:request StorePostRequest  # authorize() says no until you say who may
 marg make:middleware EnsureSubscribed          # src/http/middleware: handle(request, next)
 marg make:policy PostPolicy --model=Post       # also names it in the model's extends line
@@ -259,8 +260,10 @@ export default migration({
 })
 ```
 
-- Columns: `id`, `string(name, length = 255)`, `text`, `mediumText`, `longText`, `integer`, `bigInteger`, `boolean`,
-  `decimal(name, 8, 2)`, `date`, `dateTime`, `timestamp`, `json`, `foreignId`, `timestamps()`.
+- Columns: `id`, `string(name, length = 255)`, `text`, `mediumText`, `longText`, `integer`,
+  `bigInteger`, `boolean`, `decimal(name, 8, 2)`, `date`, `dateTime`, `timestamp`, `json`,
+  `uuid` (native on PostgreSQL, `char(36)` on MySQL, text on SQLite; fill it with
+  `crypto.randomUUID()`), `foreignId`, `timestamps()`.
 - Modifiers: `.nullable()`, `.default(value)`, `.unique()`, `.index()`. Columns are NOT NULL
   unless `.nullable()`.
 - Foreign keys: `foreignId('user_id').constrained()` (table guessed from the name, or
@@ -395,6 +398,8 @@ export class Post extends Model<'posts'> {
   are filled when you save (turn off: `static override timestamps = false`).
 - Names are typed: a wrong column, relation or scope name is a TypeScript error.
 - A model with a policy names it second: `Model<'posts', PostPolicy>` (see Policies).
+- `static override routeKey = 'slug'`: route model binding looks it up by this column (default
+  `id`), and `route('posts.show', { post })` puts it in the URL.
 
 ### Query
 
@@ -544,7 +549,10 @@ store(request: StorePostRequest) {
   `exists(User, 'id')`. Numbers and booleans sent as text (`'5'`, `'true'`) are converted.
 - Messages: `.message('Please enter a :attribute.')` changes the message of the rule just
   before it; `.label('email address')` changes the field's name in every message.
-- In a request class: `this.user()`, `this.param('post')`, `this.header('…')`, `this.ip()`, `this.can(…)`.
+- In a request class: `this.user()`, `this.route('post')` (the bound model, typed),
+  `this.param('post')` (the text), `this.header('…')`, `this.ip()`, `this.can(…)`,
+  `this.inspect(…)` (keeps the policy's `deny('…')` message). Update requests use
+  `this.inspect('update', this.route('post'))`.
 - Nest's `@Param()`, `@Query()`, `@Body()` still work next to a request parameter.
 - A request class has no constructor parameters. `validate(rules, input)` (from
   `marg/validation`) validates anything else.
@@ -904,9 +912,22 @@ export default command('posts:prune', {
   destroy, for the methods the controller has, named `posts.index` … (`Route.resource()` adds
   create and edit; `.only([…])`, `.except([…])`, nested `'/posts.comments'`, `.shallow()`).
   `.middleware('auth')` covers all its routes; `.parameters({ posts: 'article' })` renames
-  `:post` (then `@Param('article')`). The most specific route wins, whatever the order.
+  `:post` (then `show(article: Post)`). The most specific route wins, whatever the order.
+- Route model binding: a controller parameter typed with a model and named like the route
+  parameter gets the model: `show(post: Post)` on `/posts/:post`. Never write
+  `@Param('post')` plus `findOrFail(Number(id))` for it. No row (or `/posts/abc`): 404
+  `No Post found.`. Nested `/posts/:post/comments/:comment`: the comment must belong to the
+  post, else 404, also when the method takes only `comment: Comment` (Marg loads the post through
+  `Comment.post()`, or `Post.comments()` when the method takes the post). No relation stops
+  start-up; `.withoutScopedBindings()` turns the check off. Another column:
+  `.bindBy({ post: 'slug' })` on the route, or `routeKey` on the model. Models load right after
+  `auth`, `guest` and Throttle; later middleware read them with `routeModel(request, 'post')`
+  (only models the method or a child on the route binds). Write `:name` in paths, never
+  Laravel's `{name}`. Nest `@Controller()` routes get no binding. After adding routes:
+  `marg route:types` (`marg dev` does it).
 - Name a route with `.name('user')` (`Route.group({ name: 'admin.' })` goes in front), then
-  `route('posts.show', { post: 1 })` from `marg/http` gives its absolute URL. Names are typed
+  `route('posts.show', { post: 1 })` (or `{ post }`, or just `post` for a route with one
+  parameter) from `marg/http` gives its absolute URL. Names are typed
   from `routes/types.ts` (generated; commit it, never edit it). Optional part: `'/r{/:year}'`.
 - What a controller method returns is sent as JSON.
 - Imports between app files use relative paths ending in `.js` (ESM), for example

@@ -200,6 +200,24 @@ await authorize('update', post) // from marg/auth: throws 403 (or the policy's 4
 this.can('create', Post) // in a request class's authorize()
 ```
 
+In a request class, `this.route('post')` is the post of the URL, the same one the controller gets
+(route model binding loads it once, before `authorize()`; like Laravel's `$this->route('post')`):
+
+```ts
+// src/http/requests/UpdatePostRequest.ts
+authorize() {
+  return this.inspect('update', this.route('post')) // keeps the policy's deny('…') message
+}
+
+// src/http/controllers/PostController.ts
+update(post: Post, request: UpdatePostRequest) {
+  return post.update(request.validated())
+}
+```
+
+It is typed from `routes/types.ts`: `this.route('pots')` is a TypeScript error. The controller
+method must take the model (`post: Post`), so Marg loads it.
+
 - A wrong ability name is a TypeScript error.
 - Deny with `false`, `deny('message')` (403), `denyAsNotFound()` (404).
 - Guests are denied unless the method takes `User | null`.

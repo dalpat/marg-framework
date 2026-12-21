@@ -20,6 +20,7 @@ export type ColumnKind =
   | 'dateTime'
   | 'timestamp'
   | 'json'
+  | 'uuid'
 
 /** A value a column can have as its default. */
 export type DefaultValue = string | number | boolean | null
@@ -223,6 +224,14 @@ export class Blueprint {
   /** Text up to `length` characters (default 255): `varchar(255)`. */
   string(name: string, length = 255) {
     return this.column(name, 'string', { length })
+  }
+
+  /**
+   * A UUID, as text (Laravel's `$table->uuid()`): `uuid` on PostgreSQL, `char(36)` on MySQL,
+   * `text` on SQLite. Fill it yourself, for example with `crypto.randomUUID()`.
+   */
+  uuid(name: string) {
+    return this.column(name, 'uuid')
   }
 
   /** Long text (MySQL: up to 64 KB). */

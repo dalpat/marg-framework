@@ -82,6 +82,7 @@ const kindTypes: Readonly<Record<ColumnKind, string>> = {
   dateTime: 'Timestamp',
   timestamp: 'Timestamp',
   json: 'Json',
+  uuid: 'string',
 }
 
 /** The tables of the replayed migrations, as `database/types.ts` lists them (sorted by name). */

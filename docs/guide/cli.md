@@ -23,6 +23,7 @@ marg make:model Post --all          # model + migration, factory, seeder, policy
 marg make:model Post -mfsc          # pick: -m migration, -f factory, -s seeder, -c controller,
                                     #       -p policy, -R requests, --api
 marg make:controller PostController --api     # or --resource (7 methods), --model=Post
+marg make:model Comment --all --parent=Post   # nested: /posts/:post/comments, scoped to the post
 marg make:request StorePostRequest
 marg make:middleware EnsureSubscribed   # src/http/middleware: handle(request, next)
 marg make:policy PostPolicy --model=Post

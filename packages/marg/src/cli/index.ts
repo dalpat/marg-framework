@@ -179,7 +179,12 @@ export async function main(args: readonly string[]): Promise<number> {
       }
       case 'make:model': {
         const [name] = values
-        const unknown = unknownFlags(...Object.values(modelShortFlags), '--api', '--force')
+        const unknown = unknownFlags(
+          ...Object.values(modelShortFlags),
+          '--api',
+          '--parent',
+          '--force',
+        )
         if (name === undefined || values.length > 1 || unknown.length > 0) {
           return usageError([...values.slice(1), ...unknown], command)
         }
@@ -187,6 +192,7 @@ export async function main(args: readonly string[]): Promise<number> {
         const flag = (name: string) => all || flags.includes(name)
         const { makeModel } = await import('./make.js')
         const migration = flag('--migration')
+        const parentOption = option('parent')
         makeModel({
           appFolder: process.cwd(),
           name,
@@ -197,6 +203,7 @@ export async function main(args: readonly string[]): Promise<number> {
           policy: flag('--policy'),
           requests: flag('--requests'),
           api: flag('--api'),
+          ...(parentOption === undefined ? {} : { parent: parentOption }),
           force: flags.includes('--force'),
         })
         // The new table is in database/types.ts at once, so `Model<'posts'>` type-checks.
@@ -211,7 +218,7 @@ export async function main(args: readonly string[]): Promise<number> {
       case 'make:command': {
         const [name] = values
         const allowed = {
-          'make:controller': ['--api', '--resource', '--model'],
+          'make:controller': ['--api', '--resource', '--model', '--parent'],
           'make:request': [],
           'make:middleware': [],
           'make:policy': ['--model'],
@@ -232,6 +239,7 @@ export async function main(args: readonly string[]): Promise<number> {
             api: flags.includes('--api'),
             resource: flags.includes('--resource'),
             ...withModel,
+            ...(option('parent') === undefined ? {} : { parent: option('parent') as string }),
           })
         }
         if (command === 'make:request') make.makeRequest(options)

@@ -1,3 +1,4 @@
+import type { ColumnOf } from '../orm/types.js'
 import { type CheckedMiddleware, type MiddlewareEntry, toMiddlewareUses } from './middleware.js'
 import {
   type ApiResourceMethod,
@@ -9,6 +10,7 @@ import {
   resourceMethods,
   resourceRoutes,
 } from './resource.js'
+import { pathParameters, type RouteModelName, type RouteModels } from './route-url.js'
 
 export type HttpMethod = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE'
 
@@ -45,6 +47,18 @@ export interface RouteDefinition {
   readonly name?: string
   /** The resource that made it (`Route.apiResource('/posts')`), for error messages. */
   readonly resource?: string
+  /** `.bindBy({ post: 'slug' })`: the column to look a parameter's model up by. */
+  readonly bindBy?: Readonly<Record<string, string>>
+  /** `false` after `.withoutScopedBindings()`: a nested model need not belong to its parent. */
+  readonly scopeBindings?: boolean
+}
+
+/**
+ * `.bindBy({ post: 'slug' })`: per route parameter, a column of the model it binds. The names and
+ * columns come from `routes/types.ts` (`marg route:types`).
+ */
+export type RouteBindBy = {
+  readonly [Name in RouteModelName]?: ColumnOf<RouteModels[Name]>
 }
 
 export interface RouteGroupOptions<
@@ -80,6 +94,18 @@ export interface PendingRoute {
    * ```
    */
   name(name: string): PendingRoute
+
+  /**
+   * Looks the models up by another column on this route: `.bindBy({ post: 'slug' })` for
+   * `show(post: Post)` on `/posts/:post`. Without it, a model's `static routeKey` (`id`).
+   */
+  bindBy(columns: RouteBindBy): PendingRoute
+
+  /**
+   * On a nested route (`/posts/:post/comments/:comment`), Marg checks that the comment belongs
+   * to the post (404 if not). This turns that check off for this route.
+   */
+  withoutScopedBindings(): PendingRoute
 }
 
 /** The last segment of a path: `'/admin/posts.comments'` → `'posts.comments'`. */
@@ -122,6 +148,10 @@ export interface PendingResource<TMethod extends string, TSegment extends string
       readonly [Segment in TSegment]?: string
     },
   ): PendingResource<TMethod, TSegment>
+  /** Looks the models up by another column on every route: `.bindBy({ post: 'slug' })`. */
+  bindBy(columns: RouteBindBy): PendingResource<TMethod, TSegment>
+  /** Turns off the check that a nested model belongs to its parent (see `PendingRoute`). */
+  withoutScopedBindings(): PendingResource<TMethod, TSegment>
 }
 
 /** What a group adds to the routes inside it. */
@@ -169,6 +199,7 @@ function addRoute(
   checkPath(`Route.${method.toLowerCase()}`, path)
   const [controller, actionName] = action
   const group = fromGroups()
+  const call = `Route.${method.toLowerCase()}('${path}')`
   const route: { -readonly [Key in keyof RouteDefinition]: RouteDefinition[Key] } = {
     method,
     path: joinPaths(group.prefix, path),
@@ -192,14 +223,58 @@ function addRoute(
       route.name = `${group.name}${name}`
       return pending
     },
+    bindBy(columns: RouteBindBy) {
+      const has = Object.values(pathParameters(route.path)).flat()
+      route.bindBy = checkedBindBy(call, columns, has)
+      return pending
+    },
+    withoutScopedBindings() {
+      route.scopeBindings = false
+      return pending
+    },
   }
   return pending
+}
+
+/** Checks `.bindBy()`: parameter names the path has, each with a column name. */
+function checkedBindBy(call: string, columns: unknown, parameters: readonly string[]) {
+  if (typeof columns !== 'object' || columns === null || Array.isArray(columns)) {
+    throw new Error(`${call}.bindBy() takes an object, like .bindBy({ post: 'slug' }).`)
+  }
+  const checked: Record<string, string> = {}
+  for (const [parameter, column] of Object.entries(columns)) {
+    if (!parameters.includes(parameter)) {
+      throw new Error(
+        `${call}.bindBy(): the path has no :${parameter}. ` +
+          (parameters.length === 0 ? 'It has no parameters.' : `It has: ${parameters.join(', ')}.`),
+      )
+    }
+    if (typeof column !== 'string' || !/^[A-Za-z_$][\w$]*$/.test(column)) {
+      throw new Error(
+        `${call}.bindBy(): ${JSON.stringify(column)} for :${parameter} is not a column name. ` +
+          "Give a column of the model, like .bindBy({ post: 'slug' }).",
+      )
+    }
+    checked[parameter] = column
+  }
+  return checked
 }
 
 /**
  * Refuses path forms Express 5 does not take: `:year?` (an optional parameter is `{/:year}`).
  */
 function checkPath(call: string, path: string) {
+  // Laravel's `{name}` is a plain part of the path in Express: it would only match `/name`.
+  const braces = /\{([A-Za-z_$][\w$]*)\??\}/.exec(path)
+  if (braces !== null) {
+    const fixed = path
+      .replace(/\/\{([A-Za-z_$][\w$]*)\?\}/g, '{/:$1}')
+      .replace(/\{([A-Za-z_$][\w$]*)\}/g, ':$1')
+    throw new Error(
+      `${call}('${path}'): write :${braces[1]}, not {${braces[1]}}: ${call}('${fixed}', …).` +
+        (fixed.includes('{/:') ? ' An optional part is {/:name}.' : ''),
+    )
+  }
   const optional = /([:*])([A-Za-z_$][\w$]*)\?/.exec(path)
   if (optional !== null) {
     const fixed = path.replace(/\/?([:*][A-Za-z_$][\w$]*)\?/g, '{/$1}')
@@ -268,6 +343,7 @@ function addResource(kind: ResourceKind, path: string, controller: ControllerCla
   let methods = available
   let middleware: readonly MiddlewareEntry[] = []
   const shape = { shallow: false, parameters: {} as Record<string, string> }
+  const binding: { bindBy?: Record<string, string>; scopeBindings?: boolean } = {}
 
   const checked = (step: string, list: readonly unknown[]) => {
     if (!Array.isArray(list)) {
@@ -286,8 +362,16 @@ function addResource(kind: ResourceKind, path: string, controller: ControllerCla
     return list as readonly ResourceMethod[]
   }
 
-  collectedRoutes.push(() =>
-    resourceRoutes(resource, methods, shape).map((route) => ({
+  collectedRoutes.push(() => {
+    const routes = resourceRoutes(resource, methods, shape)
+    if (binding.bindBy !== undefined) {
+      // Checked now, after .parameters() renamed them.
+      const all = routes.flatMap((route) =>
+        Object.values(pathParameters(joinPaths(group.prefix, route.path))).flat(),
+      )
+      checkedBindBy(`${call}, ${controller.name})`, binding.bindBy, [...new Set(all)])
+    }
+    return routes.map((route) => ({
       method: route.method,
       path: joinPaths(group.prefix, route.path),
       controller,
@@ -295,8 +379,10 @@ function addResource(kind: ResourceKind, path: string, controller: ControllerCla
       middleware: [...group.middleware, ...middleware],
       name: `${group.name}${route.name}`,
       resource: `${call})`,
-    })),
-  )
+      ...(binding.bindBy === undefined ? {} : { bindBy: binding.bindBy }),
+      ...(binding.scopeBindings === undefined ? {} : { scopeBindings: binding.scopeBindings }),
+    }))
+  })
 
   const pending: PendingResource<string, string> = {
     only(list) {
@@ -334,6 +420,19 @@ function addResource(kind: ResourceKind, path: string, controller: ControllerCla
         }
         shape.parameters[segment] = name
       }
+      return pending
+    },
+    bindBy(columns: RouteBindBy) {
+      if (typeof columns !== 'object' || columns === null || Array.isArray(columns)) {
+        throw new Error(
+          `${call}, ${controller.name}).bindBy() takes an object, like .bindBy({ post: 'slug' }).`,
+        )
+      }
+      binding.bindBy = { ...(columns as Record<string, string>) }
+      return pending
+    },
+    withoutScopedBindings() {
+      binding.scopeBindings = false
       return pending
     },
   }

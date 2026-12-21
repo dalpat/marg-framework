@@ -1,7 +1,8 @@
 import type { Type } from '@nestjs/common'
 import { FormRequest } from '../http/form-request.js'
 import type { RouteDefinition } from '../http/route.js'
-import { Model } from '../orm/model.js'
+import { pathParameters } from '../http/route-url.js'
+import { isModelClass } from '../orm/model-meta.js'
 import { hasParameterDecorator } from './form-requests.js'
 import type { MethodParameter, PreparedInjection } from './injection.js'
 import type { NeededType } from './injection-list.js'
@@ -67,6 +68,17 @@ export async function checkControllerParameters(
       if (needs === undefined) continue
       if (parameter.type?.prototype instanceof FormRequest) continue
       if (hasParameterDecorator(controller, action, index)) continue
+      // `show(post: Post)` on /posts/:post: route model binding fills it.
+      if (isModelClass(parameter.type)) {
+        const without = method.routes.find(
+          (route) => !allParameters(route).includes(parameter.name),
+        )
+        if (without === undefined) continue
+        problems.add(
+          `${parameter.where}, parameter '${parameter.name}': ${unboundModel(parameter, without)}`,
+        )
+        continue
+      }
       // A service from a package, like Nest's `ModuleRef` (`FormRequest` itself is no service).
       const found =
         needs.package === undefined
@@ -132,14 +144,6 @@ function explain(parameter: MethodParameter, { kind, text }: NeededType, method:
         `Add \`export\` in front of \`class ${text}\`.`
       )
     case 'class': {
-      const name = parameter.type?.name ?? text
-      if (parameter.type?.prototype instanceof (Model as unknown as Type)) {
-        const [first = 'id'] = routeParameters(method)
-        return (
-          `${type} is a model, and Marg does not load models for you. ` +
-          `Use Nest's \`@Param('${first}') id: string\`, then \`await ${name}.findOrFail(Number(id))\`.`
-        )
-      }
       return (
         `${type} is a class, but not a request class, so Marg can't fill it. ` +
         `A service goes in the constructor: \`constructor(private ${parameter.name}: ${text}) {}\`. ` +
@@ -149,6 +153,41 @@ function explain(parameter: MethodParameter, { kind, text }: NeededType, method:
     case 'other':
       return `${type} is not a request class of your app, so Marg can't fill it. ${useForOther(text, method)}`
   }
+}
+
+/** A route's parameters, also those in optional parts (`{/:page}`). */
+function allParameters(route: RouteDefinition) {
+  const { parameters, optional } = pathParameters(route.path)
+  return [...parameters, ...optional]
+}
+
+/**
+ * A model-typed parameter whose name the route's path does not have, so route model binding
+ * can't fill it (like the check of `@Param()` names).
+ */
+function unboundModel(parameter: MethodParameter, route: RouteDefinition) {
+  const model = parameter.type?.name ?? 'the model'
+  const has = allParameters(route)
+  const start = `\`${model}\` is a model, so Marg binds it from the route parameter of the same name, but `
+  const stripped = parameter.name.replace(/^_+/, '')
+  if (stripped !== parameter.name && has.includes(stripped)) {
+    return (
+      `${start}the route ${route.method} ${route.path} has no :${parameter.name} (the _ is part ` +
+      `of the name). Name it \`${stripped}: ${model}\`, or leave it out: Marg checks ` +
+      `:${stripped} on a nested route anyway.`
+    )
+  }
+  // The route parameter named like the model (`thread` for Thread), else the last one.
+  const named = model.charAt(0).toLowerCase() + model.slice(1)
+  const suggested = has.includes(named) ? named : has.at(-1)
+  return (
+    `${start}the route ${route.method} ${route.path} has no :${parameter.name}. ` +
+    (has.length === 0
+      ? `It has no parameters. Add :${parameter.name} to the path, or remove the parameter.`
+      : `It has: ${has.join(', ')}. Name the parameter \`${suggested}: ${model}\`, or rename the ` +
+        `route parameter to :${parameter.name}` +
+        (route.resource === undefined ? '.' : ' (for a resource: `.parameters()`).'))
+  )
 }
 
 const requestClass = 'a request class (`marg make:request`)'

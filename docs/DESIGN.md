@@ -276,6 +276,54 @@ route('posts.shw', { post: 1 })    // ❌ editor error
   Laravel Rust and Go; two equally specific routes stop start-up, naming both.
 - **Not in this step:** signed URLs (with email verification later); route model binding is next.
 
+### Route model binding (decided 2026-12-21)
+
+Checked against Laravel PHP, Rust and Go.
+
+```ts
+// routes/api.ts
+Route.apiResource('/posts', PostController)
+Route.apiResource('/posts.comments', CommentController)   // /posts/:post/comments/:comment
+
+// src/http/controllers/PostController.ts
+export class PostController {
+  show(post: Post) { return post }                              // no row → 404
+  update(post: Post, request: UpdatePostRequest) { return post.update(request.validated()) }
+}
+// src/http/requests/UpdatePostRequest.ts
+authorize() { return this.inspect('update', this.route('post')) } // the bound Post, typed
+route('posts.show', { post })                                     // a model → its route key
+```
+
+- **Implicit binding, from the parameter's type and name** (PHP, Rust): a model-typed parameter
+  named like a path parameter gets the model whose route key is the URL's value. Types come from
+  the source, or the list `marg build` saves. A model-typed parameter with no path parameter of
+  its name stops start-up, naming the route and its parameters. `this.route('post')` in request
+  classes gives the same model, typed.
+- **No row, or a value that can't match** (`abc`, `1.5`, too big, empty): 404 `No Post found.`,
+  the `ModelNotFoundException` of `findOrFail()` without the value. No custom hook yet (that comes
+  with error handling).
+- **Another column** (an id, a number, text or a `table.uuid()`): `static routeKey = 'slug'` on
+  the model; `.bindBy({ post: 'slug' })` on a route or resource, typed from `routes/types.ts`
+  (TypeScript can't check a subclass's static against its own columns, so a wrong `routeKey` is a
+  clear error on the first request).
+- **Nested binding is checked by default:** on a nested route, every path parameter before a
+  bound model scopes it, whether or not the method takes the parent: the parent is found through
+  the child's belongsTo (or the parent's hasMany), loaded (404 if missing) and readable with
+  `this.route()` and `routeModel()`. No relation linking them stops start-up;
+  `.withoutScopedBindings()` turns the check off (needed for a non-model parameter like
+  `/:locale/posts/:post`).
+- **Shallow routes** have no parent in the URL: nothing to check.
+- **`route()` with a model** uses its route key, or the route's `.bindBy()` column; typed so only a
+  model of the bound class fits. Other objects are still refused.
+- **Generators** write `show(post: Post)` and `this.inspect('update', this.route('post'))`.
+- **Not now:** soft deletes (Marg has none) and enum parameters.
+- **When:** in the middleware list, right after the route's last `auth`, `guest` or Throttle
+  (first when it has none), like Laravel's `SubstituteBindings` after `Authenticate` and
+  `ThrottleRequests`: a guest gets 401 and a limited client 429 before any lookup; request
+  classes and later middleware (`routeModel(request, 'post')`) see the models; each loads once
+  per request. Nest's own `@Controller()` routes follow Nest's rules: no binding.
+
 ---
 
 ## 7. Services: facades by default
@@ -943,9 +991,11 @@ These items moved here from steps 13 and 15.
 
 - Requests: `?page=` too big, `?tags[]=`, `GET /` without `text/html`
 - Models: `create()` on a relation not typed, `sync([1, 1])`, the factory that `make:factory` and
-  `make:model -f` write stops type-checking once the table has a required foreign key
-- Policies: `denyAsNotFound()` still shows that a record exists; a policy's `deny('…')` message is
-  lost when a generated request uses `this.can(…)`
+  `make:model -f` write stops type-checking once the table has a required foreign key; the
+  generated factories fail type-checking once the migration has columns, and get Biome warnings
+  for an unused `fake`; column types are read once per process, so a migration run while
+  `marg serve` runs can give 500s until a restart
+- Policies: `denyAsNotFound()` still shows that a record exists
 - Routes: controllers that inherit a method share one route
 - CLI: `make:controller --model`, `make:controller Admin/UserController` (subfolders) is refused,
   `make:policy UserPolicy`, WebSockets in `marg dev`, restarts that
@@ -1002,6 +1052,7 @@ browser tests (like Dusk).
 
 ### Decided (moved from open questions)
 
+- Route model binding (2026-12-21): **implicit, from the parameter's type and name**; 404 `No Post found.`; **`routeKey`** on the model and **`.bindBy()`** per route; **nested routes checked by default** (parent's relation, else child's belongsTo; `.withoutScopedBindings()`); `this.route('post')` and `route()` with models; bound **after `auth`, `guest` and Throttle** (section 6).
 - Route order (2026-12-21): **the most specific route wins, whatever the order** (fixed segment > parameter > wildcard), like Laravel Rust and Go; **two equally specific routes stop start-up**, naming both (section 6).
 - Trusted hosts (2026-12-21): **`route()` uses the request's host only when it is trusted** (`APP_URL`'s host and subdomains, `STATEFUL_DOMAINS`, `TRUSTED_HOSTS`), else `APP_URL`; malformed hosts never; **on by default**, unlike Laravel's TrustHosts (section 6).
 - Named routes and resources (2026-12-20): **`.name()` and `route()` typed from a generated `routes/types.ts`** (committed, like `database/types.ts`), **absolute URLs** from the request or `APP_URL` (`{ absolute: false }` for a path), **group names as written**, **`Route.resource()`/`apiResource()` for the methods the controller has**, nested with `.shallow()` and `.parameters()` (section 6).

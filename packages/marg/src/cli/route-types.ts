@@ -6,7 +6,7 @@
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { AppCode } from '../core/discovery.js'
-import type { NamedRoute } from '../http/route-url.js'
+import type { RouteTypes } from '../core/route-types-file.js'
 import { prepareAppCode } from './app-commands.js'
 
 export interface RouteTypesOptions {
@@ -33,14 +33,16 @@ export async function routeTypes(options: RouteTypesOptions): Promise<number> {
     log(problem)
     return 1
   }
-  const routes = await namedRoutes(options.appFolder, 'route:types', options.code)
+  const { routes, models } = await namedRoutes(options.appFolder, 'route:types', options.code)
   const file = join(options.appFolder, routeTypesFile)
-  const text = renderRouteTypes(routes)
+  const text = renderRouteTypes(routes, models)
   if (existsSync(file) && readFileSync(file, 'utf8') === text) {
     if (options.quiet !== true) log(`${routeTypesFile} is up to date.`)
     return 0
   }
-  if (options.quiet === true && routes.length === 0 && !existsSync(file)) return 0
+  if (options.quiet === true && routes.length === 0 && models.length === 0 && !existsSync(file)) {
+    return 0
+  }
   writeFileSync(file, text)
   log(`Wrote ${routeTypesFile} from the routes.`)
   return 0
@@ -58,17 +60,17 @@ export async function routeTypesProblem(
   const { routeTypesFile, renderRouteTypes, routeTypesDifferences } = await import(
     '../core/route-types-file.js'
   )
-  const routes = await namedRoutes(appFolder, 'route:types --check')
+  const { routes, models } = await namedRoutes(appFolder, 'route:types --check')
   const file = join(appFolder, routeTypesFile)
   if (!existsSync(file)) {
-    if (routes.length === 0) {
+    if (routes.length === 0 && models.length === 0) {
       log(`No named routes, so ${routeTypesFile} is not needed.`)
       return undefined
     }
     return `${routeTypesFile} does not exist. Run \`marg route:types\`, then commit it.`
   }
   const existing = readFileSync(file, 'utf8')
-  if (existing === renderRouteTypes(routes)) {
+  if (existing === renderRouteTypes(routes, models)) {
     log(`${routeTypesFile} matches the routes.`)
     return undefined
   }
@@ -77,7 +79,7 @@ export async function routeTypesProblem(
     `${routeTypesFile} does not match the routes:`,
     ...(differences.length > 0
       ? differences.map((difference) => `  ${difference}`)
-      : ['  the file differs (edited by hand?)']),
+      : ['  the bound models differ, or the file was edited by hand']),
     'Run `marg route:types`, then commit it.',
   ].join('\n')
 }
@@ -92,23 +94,26 @@ export async function checkRouteTypesForBuild(appFolder: string, log: (line: str
   if (problem !== undefined) throw new Error(problem)
 }
 
-/** The app's named routes: its code compiled (development) or `dist/` (production), then read. */
+/**
+ * The app's named routes and bound models: its code compiled (development) or `dist/`
+ * (production), then read.
+ */
 async function namedRoutes(
   appFolder: string,
   command: string,
   code?: AppCode,
-): Promise<NamedRoute[]> {
+): Promise<RouteTypes> {
   if (code !== undefined) {
-    const { readNamedRoutes } = await import('../core/route-types-file.js')
-    return readNamedRoutes(code)
+    const { readRouteTypes } = await import('../core/route-types-file.js')
+    return readRouteTypes(code)
   }
   const prepared = prepareAppCode(appFolder)
   if (prepared === undefined) {
     throw new Error(`Run \`marg ${command}\` inside a Marg app (a folder with bootstrap/app.ts).`)
   }
   try {
-    const { readNamedRoutes } = await import('../core/route-types-file.js')
-    return await readNamedRoutes(prepared.code)
+    const { readRouteTypes } = await import('../core/route-types-file.js')
+    return await readRouteTypes(prepared.code)
   } finally {
     prepared.cleanup()
   }

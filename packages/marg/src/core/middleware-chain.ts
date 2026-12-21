@@ -2,7 +2,8 @@
  * Runs route middleware as one global Nest interceptor. Nest runs guards first (Marg's own sets
  * `request.user`, so `Auth.user()` works in middleware), then interceptors, then pipes (request
  * classes are validated there), then the controller. So middleware runs after Nest's guards and
- * before validation; Nest's own interceptors run inside it. @internal
+ * before validation; Nest's own interceptors run inside it. Route model binding runs in the
+ * list too: right after the last `auth`, `guest` or Throttle (first when there is none). @internal
  */
 import type { CallHandler, CanActivate, ExecutionContext, NestInterceptor } from '@nestjs/common'
 import {
@@ -27,6 +28,13 @@ import {
   type RouteMiddleware,
 } from '../http/middleware.js'
 import type { Throttle } from '../http/throttle.js'
+import {
+  bindingPosition,
+  bindModels,
+  prepareBinding,
+  type RouteBindings,
+  routeBindingsFor,
+} from './route-bindings.js'
 
 /** Where a controller method keeps its middleware (from the route files). */
 const middlewareKey = 'marg:middleware'
@@ -76,15 +84,21 @@ export class RunMiddleware implements NestInterceptor {
     if (context.getType() !== 'http') return next.handle()
     const handler = context.getHandler()
     const reply = context.switchToHttp().getResponse<HttpResponse>()
+    const request = context.switchToHttp().getRequest<Request>()
     const chain = [...this.global, ...methodMiddleware(handler)]
+    const bindings: RouteBindings | undefined = routeBindingsFor(handler, request)
+    if (bindings !== undefined) prepareBinding(request, bindings)
     // A controller may return `response(…)` too, with or without middleware.
     if (chain.length === 0) {
-      return next
-        .handle()
-        .pipe(map((value) => (value instanceof Response ? applyResponse(value, reply) : value)))
+      const handle = () =>
+        next
+          .handle()
+          .pipe(map((value) => (value instanceof Response ? applyResponse(value, reply) : value)))
+      if (bindings === undefined) return handle()
+      return from(bindModels(request, bindings)).pipe(mergeMap(handle))
     }
-
-    const request = context.switchToHttp().getRequest<Request>()
+    // The models load here in the list: after `auth`, `guest` and Throttle.
+    const bindAt = bindings === undefined ? -1 : bindingPosition(chain)
     const stream = Reflect.getMetadata(SSE_METADATA, handler) === true
     let controllerRan = false
 
@@ -98,6 +112,7 @@ export class RunMiddleware implements NestInterceptor {
     }
 
     const run = async (index: number): Promise<Response> => {
+      if (index === bindAt && bindings !== undefined) await bindModels(request, bindings)
       const use = chain[index]
       if (use === undefined) return runController()
       const middleware =

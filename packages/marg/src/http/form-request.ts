@@ -4,6 +4,8 @@ import { type AuthorizationResponse, toResponse } from '../auth/responses.js'
 import type { AbilityFor, CurrentUser, PolicyTarget } from '../auth/types.js'
 import type { Rules, ValidatedRules } from '../validation/rules.js'
 import { validate } from '../validation/validate.js'
+import { boundModel, type RouteModelArgument, type RouteModelOf } from './route-models.js'
+import type { RouteModelName } from './route-url.js'
 
 /** What `authorize()` gives: `true` allows; `false`, `undefined`, `null` or a denial deny. */
 export type Authorization = boolean | AuthorizationResponse | null | undefined
@@ -93,7 +95,26 @@ export abstract class FormRequest {
     return (this.state().request.user ?? null) as CurrentUser | null
   }
 
-  /** A route parameter: `this.param('post')` for `/posts/:post`. */
+  /**
+   * The model route model binding loaded for a route parameter, like Laravel's
+   * `$this->route('post')`: for `update(post: Post, request: UpdatePostRequest)` on
+   * `/posts/:post`, the same `Post` the controller gets (loaded once). Typed from
+   * `routes/types.ts`. Use it in `authorize()` and `rules()`:
+   *
+   * ```ts
+   * authorize() {
+   *   return this.can('update', this.route('post'))
+   * }
+   * ```
+   */
+  route<const TName extends RouteModelName | (string & {})>(
+    name: RouteModelArgument<TName>,
+  ): RouteModelOf<TName> {
+    const who = `${this.constructor.name}: this.route('${name}')`
+    return boundModel(this.state().request, name, who) as RouteModelOf<TName>
+  }
+
+  /** A route parameter, as text: `this.param('post')` for `/posts/:post`. */
   param(name: string): string {
     const value = this.state().request.params?.[name]
     if (value === undefined) {

@@ -424,6 +424,25 @@ describe('checked at start-up (review)', () => {
     ).not.toThrow()
   })
 
+  test('Laravel’s {name} stops the route file; {/:year} (optional) is fine', async () => {
+    await expect(
+      collectRoutes(async () => {
+        Route.get('/greet/{name}', [PostController, 'show'])
+      }),
+    ).rejects.toThrow(
+      "Route.get('/greet/{name}'): write :name, not {name}: Route.get('/greet/:name', …).",
+    )
+    await expect(
+      collectRoutes(async () => {
+        Route.get('/posts/{post}/comments/{comment?}', [PostController, 'show'])
+      }),
+    ).rejects.toThrow('write :post, not {post}')
+    const routes = await collectRoutes(async () => {
+      Route.get('/archive{/:year}', [PostController, 'index'])
+    })
+    expect(routes.map((route) => route.path)).toEqual(['/archive{/:year}'])
+  })
+
   test('an optional parameter written :year? stops the route file, showing {/:year}', async () => {
     await expect(
       collectRoutes(async () => {
@@ -505,10 +524,10 @@ describe('route() refuses what would make a wrong URL (review)', () => {
 
   test('an object or a list as a path parameter, an object in the query', () => {
     expect(() => named.url('posts.show', { post: { id: 1 } }, {}, '')).toThrow(
-      "route('posts.show'): the parameter post is an object. Pass text or a number, like post.id.",
+      "route('posts.show'): the parameter post is an object. Pass text, a number or a model, like post.id.",
     )
     expect(() => named.url('posts.show', { post: ['a', 'b'] }, {}, '')).toThrow(
-      "route('posts.show'): the parameter post is a list. Pass text or a number, like post.id.",
+      "route('posts.show'): the parameter post is a list. Pass text, a number or a model, like post.id.",
     )
     expect(() => named.url('posts.index', { filter: { a: 1 } }, {}, '')).toThrow(
       "route('posts.index'): the query value filter is an object. Pass text, a number, a boolean or a list of them.",

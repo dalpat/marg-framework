@@ -64,17 +64,24 @@ export async function serve(appFolder: string, options: ServeOptions = {}) {
 
   let restartTimer: NodeJS.Timeout | undefined
   let compiled = false
+  /** Counts the compiles that started, so only the last one restarts the app. */
+  let compiles = 0
   createInterface({ input: compiler.stdout }).on('line', (line) => {
     console.log(line)
     const text = stripVTControlCharacters(line)
     // A new compile started: wait for it, and restart once after the last one.
-    if (compileStarted.test(text)) clearTimeout(restartTimer)
+    if (compileStarted.test(text)) {
+      compiles++
+      clearTimeout(restartTimer)
+    }
     if (compileDone.test(text)) {
       compiled = true
       clearTimeout(restartTimer)
+      const compile = compiles
       restartTimer = setTimeout(async () => {
         // A new routes/types.ts makes the compiler run again: the app restarts after that one.
-        if (!(await routeTypes.run())) void app.restart()
+        // So does a compile that started while route:types ran (one save can start two).
+        if (!(await routeTypes.run()) && compile === compiles) void app.restart()
       }, 200)
     }
   })

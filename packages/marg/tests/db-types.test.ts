@@ -46,6 +46,9 @@ async function typeLines(migrations: Readonly<Record<string, Migration>>) {
 
 const noDown = async () => {}
 
+/** `marg build`'s start-up check, from `pnpm build` (the source has only check-app.ts). */
+const builtCheckApp = resolve(import.meta.dirname, '../dist/cli/check-app.js')
+
 describe('replaying migrations in memory', () => {
   test('create, then add, change, rename and drop columns, rename and drop tables', async () => {
     const { lines, warnings } = await typeLines({
@@ -111,6 +114,20 @@ describe('replaying migrations in memory', () => {
       'tags.id: number',
       'tags.seen_at: Timestamp',
     ])
+  })
+
+  test('table.uuid() is a string', async () => {
+    const { lines } = await typeLines({
+      '1_create_things': migration({
+        up: (schema) =>
+          schema.create('things', (table) => {
+            table.uuid('uuid')
+            table.uuid('parent_uuid').nullable()
+          }),
+        down: noDown,
+      }),
+    })
+    expect(lines).toEqual(['things.uuid: string', 'things.parent_uuid: string | null'])
   })
 
   test('the file: helper types, DB, Casts (decimal too) and the module augmentation', async () => {
@@ -352,9 +369,21 @@ export default migration({
     expect(await databaseTypes({ appFolder, log, check: true })).toBe(0)
   })
 
+  test('marg build stops when its start-up checks can not run (never skips them)', async () => {
+    await expect(
+      build(appFolder, log, { checkAppScript: join(appFolder, 'missing/check-app.js') }),
+    ).rejects.toThrow("marg build could not run Marg's start-up checks")
+    const failing = join(appFolder, 'failing-check.js')
+    writeFileSync(failing, 'process.exit(1)\n')
+    await expect(build(appFolder, log, { checkAppScript: failing })).rejects.toThrow(
+      "marg build could not run Marg's start-up checks (exit code 1)",
+    )
+  })
+
   test('marg build stops when types.ts does not match the migrations', async () => {
     addPostsMigration()
-    await expect(build(appFolder, log)).rejects.toThrow(
+    // The built check-app.js (this test runs the source, which has only check-app.ts).
+    await expect(build(appFolder, log, { checkAppScript: builtCheckApp })).rejects.toThrow(
       'database/types.ts does not match the migrations:\n' +
         '  posts: missing from types.ts\n' +
         'Run `marg db:types`, then commit it.',

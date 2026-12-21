@@ -105,7 +105,7 @@ export class Migrator {
       for (const { file, migration } of loaded) {
         const started = performance.now()
         await this.inTransaction(connection, file.name, 'up', async () => {
-          await this.runStep(migration, 'up', connection)
+          await this.runStep(migration, 'up', connection, file.name)
           await connection
             .insertInto(migrationsTable)
             .values({ migration: file.name, batch })
@@ -149,7 +149,7 @@ export class Migrator {
         const migration = await loadMigration(file)
         const started = performance.now()
         await this.inTransaction(connection, file.name, 'down', async () => {
-          await this.runStep(migration, 'down', connection)
+          await this.runStep(migration, 'down', connection, row.migration)
           await connection
             .deleteFrom(migrationsTable)
             .where('migration', '=', row.migration)
@@ -189,7 +189,12 @@ export class Migrator {
    * Runs one side of a migration. Models and `DB` used inside it go to the migration's own
    * connection (and transaction), so data changes are undone with the table changes.
    */
-  private async runStep(migration: Migration, direction: 'up' | 'down', connection: AnyKysely) {
+  private async runStep(
+    migration: Migration,
+    direction: 'up' | 'down',
+    connection: AnyKysely,
+    name: string,
+  ) {
     const schema = new Schema(connection, this.settings.driver)
     await runInScope(
       {
@@ -199,8 +204,19 @@ export class Migrator {
         tablesMayChange: true,
       },
       async () => {
-        await migration[direction](schema)
-        await schema.settle()
+        try {
+          await migration[direction](schema)
+          await schema.settle()
+        } catch (error) {
+          // `table.uuidd('id')`: JavaScript's message does not say where.
+          if (error instanceof TypeError && /is not a function/.test(error.message)) {
+            throw new MigrationError(
+              `The migration ${name} (${direction}) calls a method that does not exist: ` +
+                `${error.message}. Check its name (the guide lists the column types).`,
+            )
+          }
+          throw error
+        }
       },
     )
   }
