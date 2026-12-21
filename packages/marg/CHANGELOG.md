@@ -1,5 +1,133 @@
 # marg
 
+## 0.3.0
+
+### Minor Changes
+
+- 44927f1: Upgrading from 0.2: see docs/guide/upgrading.md.
+  - **One JSON shape for every error (breaking):** `{ "message": "…" }`, plus `errors` on a 422.
+    Nest's `error` and `statusCode` keys are gone, so a 403 is now
+    `{ "message": "This action is unauthorized." }` and `findOrFail(999)`'s 404
+    `{ "message": "No Post found with id 999." }`:
+    **Nest's `error` and `statusCode` keys are gone from 403 and 404 answers** (and the others).
+    Nest's own exceptions get it too (`throw new BadRequestException('Bad title')` →
+    `{ "message": "Bad title" }`); other keys a Nest exception carries stay. **Nest's
+    `ValidationPipe` answer changes:** `message` was a list, it is now a string (the first message,
+    "(and 1 more error)"), and the list moves to `messages`. A bad JSON body says "The request body
+    is not valid JSON." and a body too large "The request body is too large.". An unknown route is
+    404 `{ "message": "Not Found" }` (was "Cannot GET /x"). A 500 from an error that is not an HTTP
+    error is `{ "message": "Server Error" }` (was "Internal server error").
+  - **`createApp({ errors: { report, render, dontReport } })`:** `[ErrorClass, fn]` entries, typed,
+    matched with `instanceof`. Report hooks run as well as the log line; a render hook returns
+    `response(body, status)` or `undefined`; `dontReport` skips both. HTTP errors below 500 are not
+    reported. Hooks and an error's own `report()` get a context: the request id, method and path.
+    Every error is reported once, before any filter answers it (also your own filters). An error a
+    command throws runs the report hooks and writes a log line.
+  - **`HttpError` (marg/http):** an app's error with an HTTP status, like Laravel's
+    `HttpException`: `class OutOfStock extends HttpError { override status = 409 }`, or
+    `new HttpError(message, { status, headers })`. Its message shows for every status and its
+    headers (`Retry-After`) reach the answer. **A `status` field on a plain error does not set the
+    HTTP status (it never did: 0.2 answered 500 too): extend `HttpError`.** Errors from HTTP clients and SDKs (axios, the OpenAI
+    SDK) answer 500 "Server Error" and are reported. Any error class may have `render(request)` and
+    `report(context)` methods.
+  - **`APP_DEBUG=true` now does something:** 500 answers add `exception`, `file`, `line` and
+    `trace`. **Set `APP_DEBUG=false` on every server** (the 0.2 starter's `.env.example` had it
+    on). Start-up and `marg build` warn when it is on and `APP_ENV` is not `local` or `testing`.
+  - **Web routes answer a browser with a simple HTML error page** (escaped); `/api` always answers
+    JSON, and so do web routes when the client asks for JSON.
+  - Your own Nest exception filters (`@UseFilters()`, `APP_FILTER`) still win over Marg's answer.
+    `MargExceptionFilter` (from `marg/core`) is the base filter to extend instead of Nest's
+    `BaseExceptionFilter`, to keep Marg's answer after your own code.
+  - A Nest start-up error about a constructor type that is gone ("argument Function at index
+    [0]") now names the class and the fix (`import type` erases it). The starter's Biome settings
+    no longer turn such imports into `import type` (`useImportType` is off), and the starter has
+    `@types/express`.
+  - `marg dev` answers `/api` with 503 `{ "message": "The app is restarting." }` while the app
+    restarts (it was a text 502).
+  - **Testing:** `app.fakeErrors()`, `app.assertReported(ErrorClass | check)`,
+    `app.assertNotReported(ErrorClass | check)`, `app.assertNothingReported()`. A failed check on a
+    500 still shows the error with `fakeErrors()`.
+
+### Patch Changes
+
+- ec06d66: Upgrading from 0.2: see docs/guide/upgrading.md.
+  - **Resource routes:** `Route.apiResource('/posts', PostController)` gives index, store, show,
+    update and destroy; `Route.resource()` adds create and edit. Only the methods the controller has
+    get a route; a controller with none of them (or a typo like `destory()`) stops start-up.
+    Laravel's paths and names (`posts.index` …), `.only([…])`, `.except([…])` (typed),
+    `.middleware(…)`, groups, nested resources (`'/posts.comments'`), `.shallow()` and
+    `.parameters({ posts: 'article' })`.
+  - **PATCH now reaches `update`:** one controller method may take PUT and PATCH on the same path
+    (other pairs are still an error).
+  - **Named routes:** `.name('user')`, `Route.group({ name: 'admin.' })`, and
+    `route('posts.show', { post: 1 })` from `marg/http`. The URL takes the request's scheme and host
+    only when the host is trusted (`APP_URL`'s host and subdomains, `STATEFUL_DOMAINS`, the new
+    `TRUSTED_HOSTS`), else `APP_URL`; in a test, the app under test's URL. `{ absolute: false }`
+    gives the path; extra parameters become the query string; objects are refused. The starter's
+    auth routes are named (`login`, `register`, `logout`, `user`, `tokens.*`).
+  - **Typed names:** a wrong name or a missing parameter is a TypeScript error. The names come from
+    the new `routes/types.ts` (commit it): `marg serve` and `marg dev` keep it up to date,
+    `marg route:types` writes it, and `marg route:types --check`, `pnpm check` and `marg build` fail
+    when it is out of date. Apps made before this have no file and keep working; run
+    `marg route:types` once you name a route.
+  - **Routing is now by specificity:** the most specific route wins, whatever the order (a fixed
+    segment beats a parameter, a parameter beats a wildcard), across all controllers and both route
+    files. Before, the first route registered won. **Two equally specific routes that match the same
+    URL now stop start-up**, naming both.
+  - **New start-up checks:** a `@Param('x')` that a route path does not have; an optional parameter
+    written `:year?` (write `{/:year}`); a controller method whose parameters Marg can't read and
+    that no Nest decorator fills (it was only a warning).
+  - **Fixes:** two controllers that inherit a method from one base class now each get their own
+    routes (before, they shared the last one's); an inherited method with a request class now runs
+    its `authorize()` and validation (before, it got `undefined`); `/posts/create` reaches `create()`
+    whatever the order of the class's methods.
+  - `marg route:list` has a Name column (`name` in `--json`), shows `PUT|PATCH` for a resource's
+    update, and lists `/posts/create` before `/posts/:post`.
+  - `marg make:controller X --resource` writes all seven methods. `make:controller --api` and
+    `make:model --all` now print one `Route.apiResource(...)` line instead of five routes. A
+    generated `destroy()` returns nothing (the answer is 204).
+  - `page.map(fn)` on a paginator changes the items and keeps the page links and URLs.
+- 2d9cf8b: Upgrading from 0.2: see docs/guide/upgrading.md.
+  - **Route model binding:** a controller parameter typed with a model and named like a route
+    parameter gets the model: `show(post: Post)` on `/posts/:post`. No row, or a value no row can
+    have (`/posts/abc`, `/posts/1.5`, a number too big): 404 `No Post found.`, with no query (so
+    PostgreSQL never answers 500). Each model loads once per request, right after the route's
+    `auth`, `guest` and Throttle middleware, so a guest gets 401 before any lookup.
+  - **Another column:** `static override routeKey = 'slug'` on the model, or `.bindBy({ post: 'slug' })`
+    on a route or resource (typed from `routes/types.ts`).
+  - **Nested routes are always checked:** on `/posts/:post/comments/:comment` the comment must
+    belong to the post, else 404, also when the method takes only the comment (the post is loaded
+    through `Comment.post()`, and readable with `this.route('post')`). Each model is checked against
+    the path parameter right before it, all the way up. No relation stops start-up;
+    `.withoutScopedBindings()` turns the check off.
+  - **`this.route('post')`** in request classes and **`routeModel(request, 'post')`** (from
+    `marg/http`) in middleware give the bound model, typed.
+  - **`route('posts.show', { post })`** takes a model of the class the route binds and uses its
+    route key (or the route's `.bindBy()` column); `route('posts.show', post)` too, for a route
+    with one parameter. Other objects are still refused.
+  - A model-typed parameter with no route parameter of its name (`show(item: Post)` on
+    `/posts/:post`) stops start-up and `marg build`, naming the route and the parameters it has.
+  - `routes/types.ts` also lists the models route parameters bind (`marg serve` and
+    `marg route:types` write them).
+  - Generators: `make:model --all`, `-c --api` and `make:controller --model` write
+    `show(post: Post)`, and requests with `this.inspect(…)`, so update and delete give the policy's
+    own message. The make output ends with "Then run `marg route:types`".
+  - **`table.uuid('uuid')`:** `uuid` on PostgreSQL, `char(36)` on MySQL, text on SQLite; a string
+    in `database/types.ts`. A schema method that does not exist names the migration file.
+  - Laravel's `{name}` in a route path stops the route file ("write :name, not {name}").
+  - `marg route:list` shows bound parameters (`:post(slug)`) and `not scoped`; `--json` has
+    `bindings` and `scopedBindings`.
+  - `marg build` runs Marg's own route, parameter and binding checks first, before the
+    `routes/types.ts` check and the TypeScript compiler. `marg route:types` reports a binding
+    mistake instead of leaving the binding out.
+  - `marg serve` restarts the app once per save, also when one save starts two compiles while
+    `route:types` runs.
+  - **`--parent=Post`** on `make:model` (with `--api`/`--all`) and `make:controller --model`: a nested
+    controller whose `index` and `store` go through `post.comments()`, the `post_id` column, both
+    relations, and the nested route line. Start-up warns when a nested resource's `index` or
+    `store` does not take the parent.
+  - `marg build` stops when its start-up checks can't run, instead of skipping them.
+
 ## 0.2.1
 
 ### Patch Changes
