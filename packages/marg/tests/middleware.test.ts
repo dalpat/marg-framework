@@ -85,15 +85,11 @@ describe('order', () => {
 })
 
 describe('stopping a request', () => {
-  test('abort() in a middleware: the controller does not run; Nest’s JSON for the status', async () => {
+  test('abort() in a middleware: the controller does not run; Marg’s JSON for the status', async () => {
     const guest = await call('/api/reports', { headers: { 'X-User': 'Ada' } })
 
     expect(guest.status).toBe(402)
-    expect(guest.body).toEqual({
-      message: 'Please subscribe.',
-      error: 'Payment Required',
-      statusCode: 402,
-    })
+    expect(guest.body).toEqual({ message: 'Please subscribe.' })
     // An error skips the code after `await next()`, so there is no X-After header.
     expect(guest.after).toBeNull()
     expect(ran).toEqual([])
@@ -107,11 +103,7 @@ describe('stopping a request', () => {
   test('typed parameters reach handle(): [EnsureRole, "admin"]', async () => {
     const editor = await call('/api/admin', { headers: { 'X-Role': 'editor' } })
     expect(editor.status).toBe(403)
-    expect(editor.body).toEqual({
-      message: 'This action is unauthorized.',
-      error: 'Forbidden',
-      statusCode: 403,
-    })
+    expect(editor.body).toEqual({ message: 'This action is unauthorized.' })
 
     const admin = await call('/api/admin', { headers: { 'X-Role': 'admin' } })
     expect(admin.status).toBe(200)
@@ -386,10 +378,10 @@ describe('abort()', () => {
 
   test('gives the JSON Marg gives elsewhere for that status', () => {
     expect(thrown(401)).toEqual({ status: 401, body: { message: 'Unauthenticated.' } })
-    expect(thrown(404)).toEqual({ status: 404, body: { message: 'Not Found', statusCode: 404 } })
+    expect(thrown(404)).toEqual({ status: 404, body: { message: 'Not Found' } })
     expect(thrown(404, 'No such report.')).toEqual({
       status: 404,
-      body: { message: 'No such report.', error: 'Not Found', statusCode: 404 },
+      body: { message: 'No such report.' },
     })
     expect(thrown(429)).toEqual({ status: 429, body: { message: 'Too Many Attempts.' } })
   })

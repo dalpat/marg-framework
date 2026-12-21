@@ -199,23 +199,14 @@ test('marg start binds from dist/ alone: routeKey, 404s, the nested check, route
       return [response.status, await response.json()]
     }
     expect(await call('/posts/hello')).toEqual([200, { title: 'Hello', url: '/api/posts/hello' }])
-    expect(await call('/posts/1')).toEqual([
-      404,
-      { message: 'No Post found.', error: 'Not Found', statusCode: 404 },
-    ])
+    expect(await call('/posts/1')).toEqual([404, { message: 'No Post found.' }])
     expect(await call('/posts/hello/comments/1')).toEqual([
       200,
       { id: 1, postId: 1, body: 'On hello' },
     ])
-    expect(await call('/posts/hello/comments/2')).toEqual([
-      404,
-      { message: 'No Comment found.', error: 'Not Found', statusCode: 404 },
-    ])
+    expect(await call('/posts/hello/comments/2')).toEqual([404, { message: 'No Comment found.' }])
     expect((await call('/posts/hello/comments/abc'))[0]).toBe(404)
-    expect(await call('/posts/nope/comments/1')).toEqual([
-      404,
-      { message: 'No Post found.', error: 'Not Found', statusCode: 404 },
-    ])
+    expect(await call('/posts/nope/comments/1')).toEqual([404, { message: 'No Post found.' }])
   } finally {
     if (child.exitCode === null) {
       const stopped = new Promise((done) => child.once('exit', done))

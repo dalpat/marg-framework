@@ -32,8 +32,8 @@ export class AuthorizationResponse {
 }
 
 /**
- * The user may not do this. It is Nest's `ForbiddenException`, so Nest answers 403
- * (`{ "message": "This action is unauthorized.", "error": "Forbidden", "statusCode": 403 }`).
+ * The user may not do this. It is Nest's `ForbiddenException`: 403
+ * `{ "message": "This action is unauthorized." }`.
  */
 export class AuthorizationException extends ForbiddenException {
   override readonly name = 'AuthorizationException'

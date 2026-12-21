@@ -197,8 +197,8 @@ export class EnsureSubscribed {
   returned), `response.status`, and `response.header(name, value)`.
 - `handle()` must return the response. Forget the `return` and TypeScript says so.
 - To stop, throw: `abort(403)`, `abort(402, 'Please subscribe.')` (from `marg/http`). The JSON is
-  the same as elsewhere: 401 `{ "message": "Unauthenticated." }`, 403 like a policy's denial,
-  others Nest's `{ "message", "error", "statusCode" }`.
+  the same as elsewhere, `{ "message": "…" }`: 401 "Unauthenticated.", 403 "This action is
+  unauthorized.", others the message or the status text (see [Errors](errors.md)).
 - Or answer yourself, without calling `next()` (the controller does not run). This works on every
   route, also one that uses Nest's `@Res()` or `@Redirect()`:
 

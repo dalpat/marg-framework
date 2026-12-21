@@ -684,6 +684,50 @@ export class PostResource extends Resource<Post> {
 }
 ```
 
+### Errors (decided 2026-12-21)
+
+Checked against Laravel PHP, Rust and Go.
+
+```ts
+// bootstrap/app.ts
+export default createApp({
+  errors: {
+    report: [[Error, (error, context) => tracker.capture(error, context)]],
+    render: [[InvalidOrder, (error) => response({ message: error.message }, 422)]],
+    dontReport: [ClientDisconnected],
+  },
+})
+class OutOfStock extends HttpError {
+  override status = 409
+} // 409 { "message": "…" }
+// every error answer has the same shape:
+// 404 → { "message": "No Post found." }
+// 422 → { "message": "The title field is required.", "errors": { "title": ["…"] } }
+// 500 → { "message": "Server Error" }   (APP_DEBUG=true adds "exception", "file", "line", "trace")
+```
+
+- **One JSON shape for every error:** `{ message }`, plus `errors` on 422, Nest's own
+  `HttpException`s too (no `error` or `statusCode`; other keys a Nest exception carries stay). An
+  unknown route is 404 "Not Found". Existing messages and headers stay.
+- **Customise in `createApp({ errors: { report, render, dontReport } })`:** typed
+  `[ErrorClass, fn]` entries, matched with `instanceof` (subclasses too). Report hooks run as
+  well as the log line; a render fn gets `(error, request)` and returns `response(…)` or
+  `undefined`; `dontReport` skips both. Like Go, HTTP errors below 500 are not reported. The
+  app's own Nest `@Catch` filters win.
+- **An error class can handle itself** (PHP, Go): a `render(request)` method and a `report()`
+  method, on any error. **A status needs `HttpError`** (from `marg/http`, like Laravel's
+  `HttpException`): `override status = 409`, headers too (`Retry-After`); its message shows for
+  every status. A `status` field on any other error (axios, SDKs) is ignored: 500 "Server
+  Error", reported.
+- **Debug:** `APP_DEBUG=true` adds `exception`, `file`, `line` and `trace` to 500 answers; off,
+  only the message. A loud warning at start-up (and in `marg build`) when it is on in production.
+- **JSON or HTML:** `/api` always JSON; web routes JSON when the client asks for it, else a
+  simple built-in HTML page (status, title, message; trace, method and path when debugging), all
+  escaped.
+- **Testing:** `app.fakeErrors()`, `app.assertReported(ErrorClass | fn)`,
+  `app.assertNothingReported()`; failures list what was reported.
+- **Later:** custom error pages, throttled reports, dedupe.
+
 ---
 
 ## 12. Monolith: one repo, one deploy
@@ -1052,6 +1096,7 @@ browser tests (like Dusk).
 
 ### Decided (moved from open questions)
 
+- Errors (2026-12-21): **one JSON shape** (`{ message }`, `errors` on 422) for every error, Nest's too; **`createApp({ errors: { report, render, dontReport } })`** with typed `[ErrorClass, fn]` entries; errors with their own `render()` and `report()`, **a status only through `HttpError`** (or Nest's `HttpException`); **`APP_DEBUG`** adds the trace to 500s; HTML page for browsers on web routes; `app.fakeErrors()` (section 11).
 - Route model binding (2026-12-21): **implicit, from the parameter's type and name**; 404 `No Post found.`; **`routeKey`** on the model and **`.bindBy()`** per route; **nested routes checked by default** (parent's relation, else child's belongsTo; `.withoutScopedBindings()`); `this.route('post')` and `route()` with models; bound **after `auth`, `guest` and Throttle** (section 6).
 - Route order (2026-12-21): **the most specific route wins, whatever the order** (fixed segment > parameter > wildcard), like Laravel Rust and Go; **two equally specific routes stop start-up**, naming both (section 6).
 - Trusted hosts (2026-12-21): **`route()` uses the request's host only when it is trusted** (`APP_URL`'s host and subdomains, `STATEFUL_DOMAINS`, `TRUSTED_HOSTS`), else `APP_URL`; malformed hosts never; **on by default**, unlike Laravel's TrustHosts (section 6).

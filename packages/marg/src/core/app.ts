@@ -7,6 +7,7 @@ import {
   type MiddlewareEntry,
   toMiddlewareUses,
 } from '../http/middleware.js'
+import { checkErrorOptions, type ErrorClass, type ErrorOptions } from './errors.js'
 
 /** Anything Nest accepts in a module's `imports`: a module class, a dynamic module, … */
 export type NestModuleImport = NonNullable<ModuleMetadata['imports']>[number]
@@ -42,6 +43,13 @@ export interface AppOptions {
    * from servers (webhooks) are best in `routes/api.ts`, which has no CSRF check.
    */
   readonly csrf?: CsrfOptions
+
+  /**
+   * How errors are reported and answered, like Laravel's `withExceptions()`:
+   * `errors: { report: [[Error, (error, context) => …]], render: [[InvalidOrder, (error, request)
+   * => response({ … }, 422)]], dontReport: [ClientDisconnected] }`. Entries match with `instanceof`.
+   */
+  readonly errors?: ErrorOptions
 }
 
 /**
@@ -88,10 +96,13 @@ export function createApp<
   const TApi extends readonly unknown[] = [],
   const TWeb extends readonly unknown[] = [],
   const TCsrfExcept extends readonly unknown[] = [],
+  const TReport extends readonly ErrorClass[] = [],
+  const TRender extends readonly ErrorClass[] = [],
 >(
-  options: AppOptions & {
+  options: Omit<AppOptions, 'errors'> & {
     readonly middleware?: AppMiddleware<TGlobal, TApi, TWeb>
     readonly csrf?: CsrfOptions<TCsrfExcept>
+    readonly errors?: ErrorOptions<TReport, TRender>
   } = {},
 ): MargApp {
   const middleware = options.middleware ?? {}
@@ -99,7 +110,8 @@ export function createApp<
     toMiddlewareUses(middleware[list] ?? [], `bootstrap/app.ts: middleware.${list}`)
   }
   checkCsrfOptions(options.csrf)
-  return { [margApp]: true, options }
+  checkErrorOptions(options.errors)
+  return { [margApp]: true, options: options as AppOptions }
 }
 
 export function isMargApp(value: unknown): value is MargApp {

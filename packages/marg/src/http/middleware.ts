@@ -245,14 +245,13 @@ export function describeMiddleware({ middleware, parameters }: MiddlewareUse) {
 
 /**
  * Stops the request with an HTTP error, like Laravel's `abort()`: `abort(403)`,
- * `abort(402, 'Please subscribe.')`. It throws Nest's `HttpException`, with the JSON Marg gives
- * for that status elsewhere:
+ * `abort(402, 'Please subscribe.')`. It throws Nest's `HttpException`; the answer has Marg's one
+ * shape, `{ "message": "…" }`:
  *
- * - 401: `{ "message": "Unauthenticated." }` (like the `auth` middleware)
- * - 403: `{ "message": "This action is unauthorized.", "error": "Forbidden", "statusCode": 403 }`
- *   (like a policy's denial)
- * - 429: `{ "message": "Too Many Attempts." }`
- * - others: Nest's, like `{ "message": "Please subscribe.", "error": "Payment Required", "statusCode": 402 }`
+ * - 401: "Unauthenticated." (like the `auth` middleware)
+ * - 403: "This action is unauthorized." (like a policy's denial)
+ * - 429: "Too Many Attempts."
+ * - others: the message, else the status text, like `{ "message": "Not Found" }`
  */
 export function abort(status: number, message?: string): never {
   if (!Number.isInteger(status) || status < 400 || status > 599) {
@@ -261,10 +260,6 @@ export function abort(status: number, message?: string): never {
   if (status === 401) throw new UnauthorizedException({ message: message ?? 'Unauthenticated.' })
   if (status === 403) throw new AuthorizationException(message ?? unauthorizedMessage)
   if (status === 429) throw new TooManyRequestsException(message)
-  const error = STATUS_CODES[status] ?? 'Error'
-  const body =
-    message === undefined || message === ''
-      ? HttpException.createBody(null, error, status)
-      : HttpException.createBody(message, error, status)
-  throw new HttpException(body, status)
+  const text = message === undefined || message === '' ? (STATUS_CODES[status] ?? 'Error') : message
+  throw new HttpException({ message: text }, status)
 }

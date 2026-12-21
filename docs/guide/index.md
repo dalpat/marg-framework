@@ -12,9 +12,10 @@ Short pages. Read them in order the first time.
 6. [Auth and policies](auth-and-policies.md): login, tokens, who may do what
 7. [Config, cache and log](config-cache-log.md)
 8. [Frontend](frontend.md): React on the same URL, one deploy
-9. [Testing](testing.md)
-10. [CLI](cli.md): every `marg` command
-11. [Deployment](deployment.md)
+9. [Errors](errors.md): one JSON shape, report and render hooks, APP_DEBUG
+10. [Testing](testing.md)
+11. [CLI](cli.md): every `marg` command
+12. [Deployment](deployment.md)
 
 ## The full reference
 
@@ -24,8 +25,7 @@ this version, for you and for your AI agent. This guide is the friendly tour.
 ## Not built yet
 
 - Queues, mail, events, scheduler, file storage
-- Error handling: one error JSON shape and an exception handler
 
 Built since 0.1: your own middleware, rate limits (`Throttle`) and CORS (`config/cors.ts`),
 resource routes (`Route.apiResource()`), named routes and `route()`, route model binding
-(`show(post: Post)`).
+(`show(post: Post)`), error handling (one JSON shape, `createApp({ errors })`).

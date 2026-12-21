@@ -86,6 +86,17 @@ Log.assertLogged('error', 'Payment failed')
 Time follows the travel in timestamps, cache, sessions, tokens and the rate limiter. In app
 code use `now()` from `marg/core`.
 
+## Errors
+
+```ts
+app.fakeErrors() // reported errors are recorded, not reported
+app.assertReported(InvalidOrder) // or (error) => …
+app.assertNotReported(OutOfStock)
+app.assertNothingReported()
+```
+
+A failed check lists what was reported. See [Errors](errors.md).
+
 ## Settings
 
 Tests use `APP_ENV=testing`, `CACHE_STORE=memory`, `SESSION_DRIVER=memory`,

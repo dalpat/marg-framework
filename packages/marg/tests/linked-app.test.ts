@@ -25,8 +25,8 @@ let app: string
 
 /** What the app answers when it and Marg share one copy of Nest. */
 const oneCopy = {
-  missing: [404, { statusCode: 404, message: 'No such thing', error: 'Not Found' }],
-  closed: [403, { statusCode: 403, message: 'Closed', error: 'Forbidden' }],
+  missing: [404, { message: 'No such thing' }],
+  closed: [403, { message: 'Closed' }],
   copies: [200, { moduleRef: true, margException: true }],
 }
 

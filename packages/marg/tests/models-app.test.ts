@@ -175,11 +175,7 @@ test('a controller returns models and paginators as JSON (camelCase); findOrFail
 
     const missing = await fetch(`${app.url}/api/posts/999`)
     expect(missing.status).toBe(404)
-    expect(await missing.json()).toEqual({
-      message: 'No Post found with id 999.',
-      error: 'Not Found',
-      statusCode: 404,
-    })
+    expect(await missing.json()).toEqual({ message: 'No Post found with id 999.' })
   } finally {
     await app.close()
   }

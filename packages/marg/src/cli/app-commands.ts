@@ -194,6 +194,7 @@ export async function runAppCommand(
         const app = await startConsoleApp(bootstrapFile, inject as readonly Type[])
         return {
           get: (service) => app.nest.get(service as Type, { strict: false }),
+          report: (error) => app.report(error),
           close: () => app.close(),
         }
       },

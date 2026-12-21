@@ -13,6 +13,7 @@ import {
 } from '@nestjs/common'
 import { ConfigModule } from '@nestjs/config'
 import {
+  APP_FILTER,
   APP_GUARD,
   APP_INTERCEPTOR,
   ApplicationConfig,
@@ -42,7 +43,6 @@ import { NamedRoutes } from '../http/route-url.js'
 import { type Throttle, ThrottleRequests, throttleCounters } from '../http/throttle.js'
 import { LogManager } from '../log/logger.js'
 import { NestLogger } from '../log/nest-logger.js'
-import { LogServerErrorsInterceptor } from '../log/server-errors.js'
 import { tableForClass } from '../orm/naming.js'
 import { isMargApp, type MargApp } from './app.js'
 import { appCodeToken } from './app-code.js'
@@ -58,6 +58,8 @@ import {
   findUserModel,
   loadRoutes,
 } from './discovery.js'
+import { MargExceptionFilter, markUnknownRoutes, useErrorHandling } from './error-filter.js'
+import { debugInProductionWarning, ErrorHandler } from './errors.js'
 import { ExceptionHeadersInterceptor } from './exception-headers.js'
 import { type FacadeRoot, startFacadeRoot, stopFacadeRoot } from './facade.js'
 import { applyFormRequests } from './form-requests.js'
@@ -145,6 +147,8 @@ export async function startAppWith(
     trustProxies(app, config.app.trustedProxies)
     // Marg's parts can see the request being handled (`paginate()` reads `?page=`).
     app.use(trackRequests)
+    // A request no route takes answers 404 "Not Found" (Marg's error filter reads the mark).
+    markUnknownRoutes(app)
     // Files in public/ (the built frontend too), and the page for client-side routes. A missing
     // build is only worth a warning outside local development (`marg serve` is backend work).
     // Each page gets the XSRF-TOKEN cookie, so its first POST can send the token.
@@ -181,6 +185,8 @@ export interface ConsoleApp {
   /** Nest's container: `nest.get(PostService)`. */
   readonly nest: INestApplicationContext
   readonly facades: FacadeRoot
+  /** Runs the error's own `report()` or the report hooks of `createApp({ errors })`. */
+  report(error: unknown): Promise<void>
   close(): Promise<void>
 }
 
@@ -199,7 +205,8 @@ export async function startConsoleApp(
     { kind: 'console', inject },
     undefined,
   )
-  return { nest, facades, close: stop }
+  const errors = facades.boundValue(ErrorHandler) as ErrorHandler
+  return { nest, facades, report: (error) => errors.reportForCommand(error), close: stop }
 }
 
 type BootMode =
@@ -231,6 +238,9 @@ async function bootApp(bootstrapFile: string, mode: BootMode, testing: TestingSt
     appFolder,
   )
   facades.bind(LogManager, logger)
+  if (http !== undefined && config.app.debug && config.app.env === 'production') {
+    logger.write('warning', debugInProductionWarning, undefined, 'Marg')
+  }
   let database: DatabaseManager | undefined
   let cache: CacheManager | undefined
 
@@ -252,6 +262,9 @@ async function bootApp(bootstrapFile: string, mode: BootMode, testing: TestingSt
     await cache.connect([config.cache.default, config.cache.limiter])
 
     const app = await loadBootstrapFile(file)
+    // Errors: reported and answered the app's way (`createApp({ errors })`), else Laravel's.
+    const errors = new ErrorHandler(app.options.errors ?? {}, logger, config.app.debug)
+    facades.bind(ErrorHandler, errors)
     const controllers: ControllerClass[] = []
     const routes = http === undefined ? [] : await loadRoutes(code)
     const appMiddleware = app.options.middleware ?? {}
@@ -394,6 +407,10 @@ async function bootApp(bootstrapFile: string, mode: BootMode, testing: TestingSt
         ...(http === undefined
           ? []
           : [
+              // Every error's answer (one JSON shape, or a page for browsers). Nest tries the app's
+              // own filters first: @UseFilters(), then global ones (registered later). Errors are
+              // reported before any filter (see useErrorHandling).
+              { provide: APP_FILTER, useValue: new MargExceptionFilter() },
               // Sets `request.user` (and checks CSRF) before route guards, pipes and controllers run.
               { provide: APP_GUARD, useValue: new AuthenticateRequests(authRuntime) },
               // Then a route's `auth`/`guest` check, when the route also has Nest guards.
@@ -402,11 +419,10 @@ async function bootApp(bootstrapFile: string, mode: BootMode, testing: TestingSt
                 useFactory: (config: ApplicationConfig) => new CheckAuthBeforeGuards(config),
                 inject: [ApplicationConfig],
               },
-              // Headers of HTTP exceptions, like `Retry-After` of a 429.
+              // Headers of HTTP exceptions, like `Retry-After` of a 429 (also when an app's own
+              // filter answers it).
               { provide: APP_INTERCEPTOR, useValue: new ExceptionHeadersInterceptor() },
-              // 5xx HTTP exceptions are logged (Nest logs other errors itself, through Marg's logger).
-              { provide: APP_INTERCEPTOR, useValue: new LogServerErrorsInterceptor(logger) },
-              // Route middleware, inside the two above (so an `abort()` there is handled the same).
+              // Route middleware, inside the one above (so an `abort()` there is handled the same).
               {
                 provide: APP_INTERCEPTOR,
                 useFactory: (adapter: HttpAdapterHost, ...instances: Middleware[]) =>
@@ -426,20 +442,25 @@ async function bootApp(bootstrapFile: string, mode: BootMode, testing: TestingSt
       ],
       config,
     )
-    const nest =
-      http === undefined
-        ? await NestFactory.createApplicationContext(module, {
-            abortOnError: false,
-            // A command's output is its own: only Nest's warnings and errors are logged.
-            logger: new QuietNestLogger(logger),
-          })
-        : await NestFactory.create(module, expressAdapter(patchToo), {
-            // The most specific route wins, whatever the order (Laravel Rust and Go).
-            routeResolutionStrategy: 'specificity',
-            abortOnError: false,
-            // Nest's own lines (and `new Logger('X')`) go through Marg's logger: one format.
-            logger: http.logs === false ? false : new NestLogger(logger),
-          })
+    const nest = await withNestHints(async () => {
+      if (http === undefined) {
+        return NestFactory.createApplicationContext(module, {
+          abortOnError: false,
+          // A command's output is its own: only Nest's warnings and errors are logged.
+          logger: new QuietNestLogger(logger),
+        })
+      }
+      const adapter = expressAdapter(patchToo)
+      // Every error is reported once, before any filter answers it.
+      useErrorHandling(adapter, errors, logger)
+      return NestFactory.create(module, adapter, {
+        // The most specific route wins, whatever the order (Laravel Rust and Go).
+        routeResolutionStrategy: 'specificity',
+        abortOnError: false,
+        // Nest's own lines (and `new Logger('X')`) go through Marg's logger: one format.
+        logger: http.logs === false ? false : new NestLogger(logger),
+      })
+    })
     facades.useContainer(nest)
     authorizer.useContainer(nest)
 
@@ -623,6 +644,30 @@ function modelNameFor(policyName: string) {
 
 function unique<Item>(items: readonly Item[]) {
   return [...new Set(items)]
+}
+
+/**
+ * Nest's start-up errors, with Marg's hint where Nest's is unclear: "can't resolve dependencies
+ * of the X (?) … argument Function at index [0]" is a constructor type that is gone at run time,
+ * almost always one imported with `import type` (Biome's autofix, an editor's auto-import).
+ * Marg's own classes don't mind (Marg reads their types from the source); plain Nest providers in
+ * `createApp({ imports })` do.
+ */
+async function withNestHints<T>(start: () => Promise<T>): Promise<T> {
+  try {
+    return await start()
+  } catch (error) {
+    const message = error instanceof Error ? error.message : ''
+    const owner = /can't resolve dependencies of the (\S+)/.exec(message)?.[1]
+    const erased = /argument (?:Function|Object) at index \[(\d+)\]/.exec(message)
+    if (owner === undefined || erased === null) throw error
+    throw new Error(
+      `${message}\n\nMarg: ${owner}: a constructor parameter type imported with \`import type\` ` +
+        `is erased; import it as a value (parameter ${Number(erased[1]) + 1}), like ` +
+        "`import { HttpAdapterHost } from '@nestjs/core'`, not `import type`.",
+      { cause: error },
+    )
+  }
 }
 
 /** Nest's Express adapter; a resource's update() also takes PATCH on its PUT paths. */

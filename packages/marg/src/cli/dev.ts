@@ -11,6 +11,7 @@ import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { parseEnv } from 'node:util'
 import { frontendPageHeader } from '../core/frontend.js'
+import { wantsJson } from '../core/wants-json.js'
 import { frontendPage } from '../vite/index.js'
 import { serve } from './serve.js'
 
@@ -173,9 +174,10 @@ const connectionHeaders = ['connection', 'keep-alive', 'transfer-encoding']
 
 /**
  * Sends the request to the app and its answer back, as they are (cookies included). An answer
- * marked as a page goes to `page`, with the app's headers.
+ * marked as a page goes to `page`, with the app's headers. While the app restarts, a 503: in
+ * Marg's JSON shape for `/api` (and clients that ask for JSON). @internal
  */
-function forward(
+export function forward(
   incoming: IncomingMessage,
   response: ServerResponse,
   appPort: number,
@@ -214,8 +216,14 @@ function forward(
       response.destroy()
       return
     }
-    response.writeHead(502, { 'Content-Type': 'text/plain; charset=utf-8' })
-    response.end('The app did not answer: see the terminal of `marg dev`.')
+    const message = 'The app is restarting.'
+    if (wantsJson(incoming)) {
+      response.writeHead(503, { 'Content-Type': 'application/json; charset=utf-8' })
+      response.end(JSON.stringify({ message }))
+      return
+    }
+    response.writeHead(503, { 'Content-Type': 'text/plain; charset=utf-8' })
+    response.end(`${message} If it stays like this, see the terminal of \`marg dev\`.`)
   })
   incoming.pipe(toApp)
 }

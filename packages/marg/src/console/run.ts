@@ -7,6 +7,8 @@ import { CommandInputError, parseInput } from './parse.js'
 export interface CommandAppHandle {
   /** The instance Nest made of an `inject` class. */
   get(service: abstract new (...args: never[]) => object): object
+  /** Reports an error the command threw (the app's report hooks). */
+  report?(error: unknown): Promise<void>
   close(): Promise<void>
 }
 
@@ -62,6 +64,7 @@ export async function runCommand(
     return result
   } catch (error) {
     fail(describeError(error))
+    if (!(error instanceof NoAnswerError)) await app.report?.(error)
     return 1
   } finally {
     await app.close()

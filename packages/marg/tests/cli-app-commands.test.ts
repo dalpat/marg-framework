@@ -4,7 +4,15 @@
  * (models, Log, injection), questions with -n, exit codes, name clashes, and production (from
  * dist/, after `marg build`, without the source parser). Run `pnpm build` first.
  */
-import { cpSync, existsSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import {
+  cpSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs'
 import { join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, test } from 'vitest'
 import {
@@ -274,6 +282,32 @@ Options:
     expect(result.stderr).toMatch(
       /^Error: Something broke\n {2}at .*src\/console\/ExitCodes\.ts:\d+/,
     )
+  })
+
+  test('a thrown error goes through the report hooks of bootstrap/app.ts, and the log', () => {
+    const bootstrap = join(appFolder, 'bootstrap/app.ts')
+    const original = readFileSync(bootstrap, 'utf8')
+    write(
+      'bootstrap/app.ts',
+      `import { createApp } from 'marg/core'
+
+export default createApp({
+  errors: {
+    report: [[Error, (error) => void process.stdout.write(\`Reported: \${error.message}\\n\`)]],
+  },
+})
+`,
+    )
+    try {
+      const result = marg('exit:with', '99')
+      expect(result.status).toBe(1)
+      expect(result.stdout).toBe('Reported: Something broke\n')
+      expect(result.stderr).toMatch(/^Error: Something broke\n/)
+      // And a log line, like Laravel (cron runs have no terminal).
+      expect(result.stderr).toMatch(/ERROR: \[Console\] Something broke/)
+    } finally {
+      writeFileSync(bootstrap, original)
+    }
   })
 
   test('an unknown name suggests close ones', () => {

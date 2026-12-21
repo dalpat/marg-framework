@@ -4,7 +4,8 @@ import '../core/app-packages.js'
 import 'reflect-metadata'
 
 export { Controller } from './controller.js'
-export { TooManyRequestsException } from './exceptions.js'
+export type { HttpErrorOptions } from './exceptions.js'
+export { HttpError, TooManyRequestsException } from './exceptions.js'
 export type { Authorization, FormRequestClass } from './form-request.js'
 export { allowEveryone, authenticated, FormRequest } from './form-request.js'
 export type {

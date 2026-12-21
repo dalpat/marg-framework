@@ -9,6 +9,7 @@ import { appCodeToken } from '../core/app-code.js'
 import { findAppFolder } from '../core/app-folder.js'
 import { type Clock, clockToken } from '../core/clock.js'
 import type { AppCode } from '../core/discovery.js'
+import { type ErrorClass, ErrorHandler, errorClassName, messageOf } from '../core/errors.js'
 import { type RunningApp, startAppWith } from '../core/start-app.js'
 import { DatabaseManager } from '../db/manager.js'
 import type { AnyKysely } from '../db/schema.js'
@@ -85,11 +86,16 @@ export class TestApp extends TestClient {
         errors.set(line.requestId, [...(errors.get(line.requestId) ?? []), line])
       })
       const clock = facades.boundValue(clockToken) as Clock
+      const handler = facades.boundValue(ErrorHandler) as ErrorHandler
       const context: AppContext = {
         url: app.url.replace('localhost', '127.0.0.1'),
         facades,
         now: () => clock.time(),
-        serverErrors: (requestId) => (requestId === null ? [] : (errors.get(requestId) ?? [])),
+        // What the app logged for the request, and what `fakeErrors()` recorded instead.
+        serverErrors: (requestId) =>
+          requestId === null
+            ? []
+            : [...(errors.get(requestId) ?? []), ...fakedLines(handler, requestId)],
         clients: new Map(),
         secret: randomBytes(16).toString('hex'),
       }
@@ -212,9 +218,76 @@ export class TestApp extends TestClient {
     return this
   }
 
+  // ----- Errors -----
+
+  /**
+   * From now on, reported errors are recorded instead of reported: no report hooks, no `report()`
+   * of the error, no log line (like Laravel's `Exceptions::fake()`). Check them with
+   * `assertReported()` and `assertNothingReported()`.
+   */
+  fakeErrors(): this {
+    this.errors().fake()
+    return this
+  }
+
+  /**
+   * Checks that an error was reported: of a class (`assertReported(InvalidOrder)`, subclasses
+   * too), or one that passes a check (`assertReported((error) => …)`). Needs `fakeErrors()`.
+   */
+  assertReported(check: ErrorClass | ((error: unknown) => boolean)): this {
+    const reported = this.reportedErrors('assertReported')
+    const isClass = isErrorClass(check)
+    const matches = (error: unknown) =>
+      isClass
+        ? error instanceof (check as ErrorClass)
+        : (check as (error: unknown) => boolean)(error)
+    if (reported.some(matches)) return this
+    const expected = isClass
+      ? `Expected ${(check as ErrorClass).name} to be reported`
+      : 'Expected an error that passes the check to be reported'
+    if (reported.length === 0) throw assertionError(`${expected}, but nothing was reported.`)
+    throw assertionError(
+      `${expected}, but ${isClass ? 'it was not' : 'none was'}.\n${listErrors(reported)}`,
+    )
+  }
+
+  /** Checks that no error of a class (or that passes a check) was reported. Needs `fakeErrors()`. */
+  assertNotReported(check: ErrorClass | ((error: unknown) => boolean)): this {
+    const reported = this.reportedErrors('assertNotReported')
+    const isClass = isErrorClass(check)
+    const matches = (error: unknown) =>
+      isClass
+        ? error instanceof (check as ErrorClass)
+        : (check as (error: unknown) => boolean)(error)
+    if (!reported.some(matches)) return this
+    const expected = isClass
+      ? `Expected ${(check as ErrorClass).name} not to be reported, but it was`
+      : 'Expected no error that passes the check to be reported, but one was'
+    throw assertionError(`${expected}.\n${listErrors(reported)}`)
+  }
+
+  /** Checks that no error was reported. Needs `fakeErrors()`. */
+  assertNothingReported(): this {
+    const reported = this.reportedErrors('assertNothingReported')
+    if (reported.length === 0) return this
+    const count = reported.length === 1 ? '1 error was' : `${reported.length} errors were`
+    throw assertionError(`Expected nothing to be reported, but ${count}.\n${listErrors(reported)}`)
+  }
+
   /** Stops the app and undoes the test's database changes. @internal */
   async close(): Promise<void> {
     await this.running.close()
+  }
+
+  private errors(): ErrorHandler {
+    return this.context.facades.boundValue(ErrorHandler) as ErrorHandler
+  }
+
+  private reportedErrors(method: string): readonly unknown[] {
+    const reported = this.errors().fakedErrors()
+    if (reported === undefined)
+      throw assertionError(`Call app.fakeErrors() before app.${method}().`)
+    return reported.map((faked) => faked.error)
   }
 
   private clock(): Clock {
@@ -249,6 +322,36 @@ export class TestApp extends TestClient {
       ...rows.map((row) => `  ${show(rowToAttributes(info, row))}`),
     ].join('\n')
   }
+}
+
+/** True for an error class (`InvalidOrder`, `TypeError`), false for a check function. */
+function isErrorClass(value: unknown): value is ErrorClass {
+  if (typeof value !== 'function' || value.prototype === undefined) return false
+  return (
+    value === Error ||
+    value.prototype instanceof Error ||
+    /^class[\s{]/.test(Function.prototype.toString.call(value))
+  )
+}
+
+/** The errors `fakeErrors()` recorded for a request, as log lines for a failure message. */
+function fakedLines(handler: ErrorHandler, requestId: string): LoggedLine[] {
+  return (handler.fakedErrors() ?? [])
+    .filter((faked) => faked.requestId === requestId)
+    .map((faked) => ({
+      level: 'error',
+      message: `${messageOf(faked.error)} (reported; recorded by app.fakeErrors())`,
+      context: { exception: faked.error },
+      requestId,
+    }))
+}
+
+/** `Reported:` and one line per error: `InvalidOrder: Line 2 has no product.` */
+function listErrors(errors: readonly unknown[]) {
+  return [
+    'Reported:',
+    ...errors.map((error) => `  ${errorClassName(error)}: ${messageOf(error)}`),
+  ].join('\n')
 }
 
 function show(values: object) {

@@ -156,7 +156,7 @@ describe('marg build and marg start', () => {
 
     const unknownApi = await fetch(`${url}/api/nope`, { headers: html })
     expect(unknownApi.status).toBe(404)
-    expect(await unknownApi.json()).toMatchObject({ message: 'Cannot GET /api/nope' })
+    expect(await unknownApi.json()).toEqual({ message: 'Not Found' })
     expect(output.text).toContain(`The app runs at ${url}`)
   })
 })

@@ -267,6 +267,7 @@ function useStarterEnv(extra: Record<string, string>) {
     vi.stubEnv(name, '')
   }
   vi.stubEnv('APP_ENV', 'local')
+  vi.stubEnv('APP_DEBUG', 'false')
   vi.stubEnv('APP_KEY', 'base64:aGVsbG8tbWFyZy10aGlzLWlzLWEtdGVzdC1rZXktMzI=')
   for (const [name, value] of Object.entries(extra)) vi.stubEnv(name, value)
 }
@@ -346,17 +347,13 @@ describe('in a running app (LOG_FORMAT=json, CACHE_STORE=database)', () => {
     expect(app.nest.get(CacheManager).settings.default).toBe('database')
   })
 
-  test("5xx are logged at error with the stack; 4xx are not; Nest's responses stay the same", async () => {
+  test('5xx are logged at error with the stack; 4xx are not; the answers have one shape', async () => {
     const broken = await fetch(`${app.url}/api/broken`)
     expect(broken.status).toBe(500)
-    expect(await broken.json()).toEqual({ statusCode: 500, message: 'Internal server error' })
+    expect(await broken.json()).toEqual({ message: 'Server Error' })
     const unavailable = await fetch(`${app.url}/api/unavailable`)
     expect(unavailable.status).toBe(503)
-    expect(await unavailable.json()).toEqual({
-      statusCode: 503,
-      message: 'Down for maintenance',
-      error: 'Service Unavailable',
-    })
+    expect(await unavailable.json()).toEqual({ message: 'Down for maintenance' })
     const missing = await fetch(`${app.url}/api/missing`)
     expect(missing.status).toBe(404)
 

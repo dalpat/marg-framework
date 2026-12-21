@@ -74,11 +74,7 @@ describe('production: the app serves the built frontend', () => {
       const response = await fetch(`${app.url}${path}`, { headers: html })
 
       expect(response.status, path).toBe(404)
-      expect(await response.json()).toEqual({
-        message: `Cannot GET ${path}`,
-        error: 'Not Found',
-        statusCode: 404,
-      })
+      expect(await response.json()).toEqual({ message: 'Not Found' })
     }
   })
 
@@ -86,10 +82,11 @@ describe('production: the app serves the built frontend', () => {
     const post = await fetch(`${app.url}/dashboard`, { method: 'POST', headers: html })
     const json = await fetch(`${app.url}/dashboard`, { headers: { accept: 'application/json' } })
 
+    // The POST wants HTML: Marg's 404 page, not the frontend's.
     expect(post.status).toBe(404)
-    expect(await post.json()).toMatchObject({ message: 'Cannot POST /dashboard' })
+    expect(await post.text()).toContain('<title>404 Not Found</title>')
     expect(json.status).toBe(404)
-    expect(await json.json()).toMatchObject({ message: 'Cannot GET /dashboard' })
+    expect(await json.json()).toEqual({ message: 'Not Found' })
   })
 })
 

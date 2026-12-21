@@ -405,7 +405,7 @@ export class Post extends Model<'posts'> {
 
 ```ts
 const posts = await Post.query().where('published', true).with('author').latest().take(10).get()
-const post = await Post.findOrFail(id) // not found → Nest answers 404
+const post = await Post.findOrFail(id) // not found → 404 "No Post found with id 1."
 const first = await Post.firstWhere('votes', '>', 100) // or null
 const page = await Post.query().with('author').paginate(15) // page from ?page=, else 1
 return page.map((post) => ({ id: post.id })) // shape items; keeps lastPage, links, page URLs
@@ -784,6 +784,34 @@ Log.withContext({ tenant: tenant.id }) // added to every later line of this requ
   `secret`, `token`, `apiKey`, `privateKey`, `authorization`, `cookie` or `credential`
   (`password_confirmation` too, and in a `Map`/`Set`/`Headers`) are written as `[hidden]`. Text
   lines stay one line: newlines and terminal codes in a message are escaped (`\n`, `\x1b`).
+
+## Errors
+
+- Every error answer is `{ "message": "…" }` (422 adds `errors`; a 5xx that is not an HTTP error
+  says "Server Error"). `/api` always answers JSON; web routes give a browser a simple HTML page.
+- An error with an HTTP status extends `HttpError` (from `marg/http`):
+  `class OutOfStock extends HttpError { override status = 409 }`, then
+  `throw new OutOfStock('Only 2 left.')` → 409 `{ "message": "Only 2 left." }`. Headers too:
+  `override headers = { 'Retry-After': 120 }`. Or `new HttpError(message, { status, headers })`.
+  Its message shows for every status. A `status` field on any other error (axios, SDKs) is
+  ignored: 500 "Server Error", reported.
+- Any error class may have `render(request)` (return `response(body, status)`) and
+  `report(context)` (`return false` to also report as usual). Set `name` so logs show the class.
+- For the whole app, in `bootstrap/app.ts`: `createApp({ errors: { report: [[Error,
+  (error, context) => tracker.capture(error, context)]], render: [[InvalidOrder, (error, request)
+  => response({ … }, 422)]], dontReport: [ClientDisconnected] } })`. Subclasses match. `context`
+  has `requestId`, `method`, `path`.
+- Reported: every error except HTTP errors below 500 and `dontReport`, once, before any filter
+  answers (also when your own filter answers, and when `render()` gives a 4xx).
+- `APP_DEBUG=true` adds `exception`, `file`, `line` and `trace` to 500 answers: never in production.
+- Your own Nest filters (`@UseFilters()`, or `APP_FILTER` in a module in `createApp({ imports })`;
+  there is no main.ts) win over Marg's answer. To keep Marg's answer, extend `MargExceptionFilter`
+  (from `marg/core`) instead of `BaseExceptionFilter` and call `super.catch(error, host)`. A filter
+  of your own must keep the 422 `errors` object (forms read it).
+- A Nest provider's constructor types are real imports (`import { HttpAdapterHost }`), never
+  `import type`: Nest needs them at run time. (Marg's own classes don't mind.)
+- Tests: `app.fakeErrors()`, then `app.assertReported(InvalidOrder)`,
+  `app.assertNotReported(…)` or `app.assertNothingReported()`.
 
 ## Testing
 

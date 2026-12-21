@@ -127,7 +127,7 @@ Log.withContext({ tenant: 'acme' }) // on every later line of this request
   - `LOG_CHANNEL`: `stderr`, `stdout`, `daily` or a list (`stderr,daily`)
   - `LOG_DAILY_DAYS` (14; files in `storage/logs/`)
 - Every line of a request has its id (`X-Request-Id`, also sent back).
-- Server errors (5xx) are logged with their stack.
+- Server errors (5xx) are logged with their stack (see [Errors](errors.md) for report hooks).
 - Secrets are `[hidden]`: any key that names `password`, `secret`, `token`, `apiKey`,
   `privateKey`, `authorization`, `cookie` or `credential` (`password_confirmation`,
   `secret_key`), also inside a `Map`, `Set` or `Headers`.

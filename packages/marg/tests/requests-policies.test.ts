@@ -294,7 +294,7 @@ for (const database of testDatabases()) {
         // An async authorize() that says no: 403 even though the body is invalid.
         expect(await send('POST', '/closed', {}, asha)).toEqual({
           status: 403,
-          body: { message: 'This action is unauthorized.', error: 'Forbidden', statusCode: 403 },
+          body: { message: 'This action is unauthorized.' },
         })
         // authenticated(): guests get 403 (before the rules), users pass.
         expect((await send('POST', '/members', {})).status).toBe(403)
@@ -305,11 +305,7 @@ for (const database of testDatabases()) {
         // The policy's own message comes through (authorize() returns this.inspect(...)).
         expect(await send('POST', '/posts', { title: 'Hello' }, neha)).toEqual({
           status: 403,
-          body: {
-            message: 'Please verify your email address first.',
-            error: 'Forbidden',
-            statusCode: 403,
-          },
+          body: { message: 'Please verify your email address first.' },
         })
       })
 
@@ -337,7 +333,7 @@ for (const database of testDatabases()) {
         expect((await send('PATCH', `/posts/${post.id}`, { title: 'New' }, asha)).status).toBe(200)
         expect(await send('PATCH', `/posts/${post.id}`, { title: 'Mine now' }, ravi)).toEqual({
           status: 403,
-          body: { message: 'You do not own this post.', error: 'Forbidden', statusCode: 403 },
+          body: { message: 'You do not own this post.' },
         })
         expect((await Post.findOrFail(post.id)).title).toBe('New')
       })
@@ -346,7 +342,7 @@ for (const database of testDatabases()) {
         const post = await newPost(asha)
         expect(await send('DELETE', `/posts/${post.id}`, undefined, ravi)).toEqual({
           status: 404,
-          body: { message: 'Not Found', statusCode: 404 },
+          body: { message: 'Not Found' },
         })
         expect(await send('DELETE', `/posts/${post.id}`, undefined, asha)).toEqual({
           status: 200,
