@@ -720,7 +720,8 @@ class OutOfStock extends HttpError {
   every status. A `status` field on any other error (axios, SDKs) is ignored: 500 "Server
   Error", reported.
 - **Debug:** `APP_DEBUG=true` adds `exception`, `file`, `line` and `trace` to 500 answers; off,
-  only the message. A loud warning at start-up (and in `marg build`) when it is on in production.
+  only the message. A loud warning at start-up (and in `marg build`) when it is on and `APP_ENV`
+  is not `local` or `testing`.
 - **JSON or HTML:** `/api` always JSON; web routes JSON when the client asks for it, else a
   simple built-in HTML page (status, title, message; trace, method and path when debugging), all
   escaped.

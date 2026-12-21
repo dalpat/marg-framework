@@ -496,7 +496,14 @@ export function checkErrorOptions(options: unknown) {
   }
 }
 
-/** The start-up warning for `APP_DEBUG=true` with `APP_ENV=production`. @internal */
-export const debugInProductionWarning =
-  'APP_DEBUG=true in production: error answers show messages, file paths and stack traces to ' +
-  'anyone. Set APP_DEBUG=false in .env (or the server environment).'
+/**
+ * The start-up warning for `APP_DEBUG=true` on a server: any `APP_ENV` but `local` and `testing`
+ * (production, staging, …). `undefined` when there is nothing to say. @internal
+ */
+export function debugOnServerWarning(app: { readonly debug: boolean; readonly env: string }) {
+  if (!app.debug || app.env === 'local' || app.env === 'testing') return undefined
+  return (
+    `APP_DEBUG=true with APP_ENV=${app.env}: error answers show messages, file paths and stack ` +
+    'traces to anyone. Set APP_DEBUG=false on every server (.env or the server environment).'
+  )
+}

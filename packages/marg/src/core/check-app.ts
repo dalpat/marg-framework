@@ -5,7 +5,7 @@ import { findAppFolder, loadEnvFile } from './app-folder.js'
 import { Clock, clockToken } from './clock.js'
 import { loadConfig, loadedConfigToken } from './config.js'
 import { type AppCode, findControllers, findPolicies, loadRoutes } from './discovery.js'
-import { debugInProductionWarning } from './errors.js'
+import { debugOnServerWarning } from './errors.js'
 import { startFacadeRoot, stopFacadeRoot } from './facade.js'
 import { prepareInjection } from './injection.js'
 import { loadInjectionList } from './injection-list.js'
@@ -20,7 +20,7 @@ import { loadBootstrapFile } from './start-app.js'
 /**
  * Checks the parameters of the app's classes and controller methods the way start-up does, with
  * the same `InjectionError`, but starts nothing: no database, no cache, no server. Returns the
- * warnings (`APP_DEBUG=true` in production too). `marg build` uses it, so a mistake does not
+ * warnings (`APP_DEBUG=true` on a server too). `marg build` uses it, so a mistake does not
  * wait for the first production start.
  */
 export async function checkAppParameters(code: AppCode): Promise<readonly string[]> {
@@ -54,8 +54,8 @@ export async function checkAppParameters(code: AppCode): Promise<readonly string
     const problem = bindingProblems(plan)
     if (problem !== undefined) throw problem
     // The .env `marg build` sees: often the server's own, so say it now too.
-    const debugInProduction = config.app.debug && config.app.env === 'production'
-    return [...(debugInProduction ? [debugInProductionWarning] : []), ...warnings, ...plan.warnings]
+    const debugWarning = debugOnServerWarning(config.app)
+    return [...(debugWarning === undefined ? [] : [debugWarning]), ...warnings, ...plan.warnings]
   } finally {
     stopFacadeRoot(facades)
   }

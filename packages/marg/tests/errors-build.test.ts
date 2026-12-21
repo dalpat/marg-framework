@@ -1,5 +1,5 @@
 /**
- * Errors in production: `marg build` (which warns about APP_DEBUG=true in production), then
+ * Errors in production: `marg build` (which warns about APP_DEBUG=true on a server), then
  * `marg start` from dist/, with a render and a report hook in bootstrap/app.ts. These run real
  * processes (the built `marg`: run `pnpm build` first).
  */
@@ -97,8 +97,8 @@ afterAll(() => {
   removeFolders(folders)
 })
 
-test('marg build warns about APP_DEBUG=true in production', () => {
-  expect(buildOutput).toContain('Warning: APP_DEBUG=true in production')
+test('marg build warns about APP_DEBUG=true on a server', () => {
+  expect(buildOutput).toContain('Warning: APP_DEBUG=true with APP_ENV=production')
 })
 
 test('marg start: one shape, the hooks, and the debug warning', { timeout: 120_000 }, async () => {
@@ -143,14 +143,14 @@ test('marg start: one shape, the hooks, and the debug warning', { timeout: 120_0
     })
     expect(quiet.output()).toContain('Reported quota of 25')
     expect(quiet.output()).toContain('The disk at /srv is full')
-    expect(quiet.output()).not.toContain('APP_DEBUG=true in production')
+    expect(quiet.output()).not.toContain('APP_DEBUG=true with APP_ENV=production')
   } finally {
     await quiet.stop()
   }
 
   const debug = await run('true')
   try {
-    expect(debug.output()).toContain('APP_DEBUG=true in production')
+    expect(debug.output()).toContain('APP_DEBUG=true with APP_ENV=production')
     const broken = await get('/api/broken')
     expect(broken.body).toMatchObject({
       message: 'The disk at /srv is full',

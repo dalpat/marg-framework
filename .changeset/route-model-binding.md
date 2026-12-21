@@ -2,6 +2,8 @@
 "marg": patch
 ---
 
+Upgrading from 0.2: see docs/guide/upgrading.md.
+
 - **Route model binding:** a controller parameter typed with a model and named like a route
   parameter gets the model: `show(post: Post)` on `/posts/:post`. No row, or a value no row can
   have (`/posts/abc`, `/posts/1.5`, a number too big): 404 `No Post found.`, with no query (so

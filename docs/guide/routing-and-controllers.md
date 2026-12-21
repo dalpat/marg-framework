@@ -269,6 +269,9 @@ export class EnsureEmailDomain {
 Route.get('/staff', [ReportController, 'staff']).middleware([EnsureEmailDomain, 'example.com'])
 ```
 
+One controller method serves routes with the same middleware only: two routes on one method
+with different middleware stop start-up. Give each its own method (they can call a shared one).
+
 `[EnsureEmailDomain, 42]`, `[EnsureEmailDomain]` and a bare `EnsureEmailDomain` are TypeScript
 errors, and the error says how to write it. With `plan: 'free' | 'pro'`, `[EnsurePlan, 'gold']` is
 an error too.
@@ -292,6 +295,32 @@ export default createApp({
   Laravel's, it does not run when no route matches (Nest's 404), or for files from `public/` and
   the frontend's page.
 - `api` and `web` run for the routes of that file only.
+- **Error answers skip the code after `await next()`**, in `global` middleware too: a header
+  added there is missing on a 401, 403, 404, 409, 422 or 500 (Laravel's middleware sees those
+  answers; Marg's doesn't). For a header on every answer, errors included, use Nest middleware
+  in a module listed in `createApp({ imports })`. It runs before routing, so it also covers
+  unknown routes (not a body the parser refuses):
+
+```ts
+// src/http/SecurityHeadersModule.ts
+import { type MiddlewareConsumer, Module, type NestModule } from '@nestjs/common'
+import type { NextFunction, Request, Response } from 'express'
+
+@Module({})
+export class SecurityHeadersModule implements NestModule {
+  configure(consumer: MiddlewareConsumer) {
+    consumer
+      .apply((_request: Request, response: Response, next: NextFunction) => {
+        response.setHeader('X-Frame-Options', 'DENY')
+        next()
+      })
+      .forRoutes('*')
+  }
+}
+
+// bootstrap/app.ts
+export default createApp({ imports: [SecurityHeadersModule] })
+```
 
 ### The order
 

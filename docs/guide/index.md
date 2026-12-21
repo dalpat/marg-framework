@@ -16,6 +16,7 @@ Short pages. Read them in order the first time.
 10. [Testing](testing.md)
 11. [CLI](cli.md): every `marg` command
 12. [Deployment](deployment.md)
+13. [Upgrading to 0.3](upgrading.md): from 0.2.x
 
 ## The full reference
 

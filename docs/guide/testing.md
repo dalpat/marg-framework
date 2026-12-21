@@ -86,6 +86,9 @@ Log.assertLogged('error', 'Payment failed')
 Time follows the travel in timestamps, cache, sessions, tokens and the rate limiter. In app
 code use `now()` from `marg/core`.
 
+Checking an exact time-based header, like `Retry-After` on a 429? Call `app.freezeTime()` first:
+otherwise a slow database can make it one second off.
+
 ## Errors
 
 ```ts

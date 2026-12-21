@@ -59,7 +59,7 @@ import {
   loadRoutes,
 } from './discovery.js'
 import { MargExceptionFilter, markUnknownRoutes, useErrorHandling } from './error-filter.js'
-import { debugInProductionWarning, ErrorHandler } from './errors.js'
+import { debugOnServerWarning, ErrorHandler } from './errors.js'
 import { ExceptionHeadersInterceptor } from './exception-headers.js'
 import { type FacadeRoot, startFacadeRoot, stopFacadeRoot } from './facade.js'
 import { applyFormRequests } from './form-requests.js'
@@ -238,9 +238,8 @@ async function bootApp(bootstrapFile: string, mode: BootMode, testing: TestingSt
     appFolder,
   )
   facades.bind(LogManager, logger)
-  if (http !== undefined && config.app.debug && config.app.env === 'production') {
-    logger.write('warning', debugInProductionWarning, undefined, 'Marg')
-  }
+  const debugWarning = http === undefined ? undefined : debugOnServerWarning(config.app)
+  if (debugWarning !== undefined) logger.write('warning', debugWarning, undefined, 'Marg')
   let database: DatabaseManager | undefined
   let cache: CacheManager | undefined
 

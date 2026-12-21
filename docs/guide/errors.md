@@ -3,7 +3,7 @@
 Every error answer has one shape, Laravel's:
 
 ```jsonc
-// 404
+// 404 (route model binding; findOrFail(999) says "No Post found with id 999.")
 { "message": "No Post found." }
 // 422
 { "message": "The title field is required.", "errors": { "title": ["The title field is required."] } }
@@ -128,8 +128,9 @@ export default createApp({
   the first place in your code (not Marg's or a package's); in `trace`, package lines start with
   `vendor: `.
 - `APP_DEBUG=false`: `{ "message": "Server Error" }`, nothing else.
-- With `APP_ENV=production`, `APP_DEBUG=true` is a loud warning at start-up and in `marg build`.
-  It shows your code's paths to anyone: turn it off.
+- **Set `APP_DEBUG=false` on every server.** With `APP_DEBUG=true` and an `APP_ENV` other than
+  `local` or `testing` (production, staging, …), start-up and `marg build` warn loudly: it shows
+  your code's paths to anyone.
 
 ## JSON or an HTML page
 

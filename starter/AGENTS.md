@@ -138,6 +138,11 @@ Route.get('/hello', [HelloController, 'index']).middleware([EnsureEmailDomain, '
 - For many routes, in `bootstrap/app.ts`:
   `createApp({ middleware: { global: [...], api: [...], web: [...] } })`. `global` runs for every
   matched route (not for 404s).
+- One controller method serves routes with the same middleware only (two routes on one method
+  with different middleware stop start-up): give each its own method.
+- Error answers (401, 404, 422, 500 …) skip the code after `await next()`, in `global` too. For a
+  header on every answer, use Nest middleware (`consumer.apply(fn).forRoutes('*')`) in a module
+  listed in `createApp({ imports })`.
 - Order: `global`, `api`/`web`, `Route.group()`'s, the route's own; each as written. Doubles in
   the group and route lists run once; a class in `global` and in a route's list runs twice.
 - It runs after Nest's guards and before request classes are validated. `marg route:list` shows
@@ -803,7 +808,8 @@ Log.withContext({ tenant: tenant.id }) // added to every later line of this requ
   has `requestId`, `method`, `path`.
 - Reported: every error except HTTP errors below 500 and `dontReport`, once, before any filter
   answers (also when your own filter answers, and when `render()` gives a 4xx).
-- `APP_DEBUG=true` adds `exception`, `file`, `line` and `trace` to 500 answers: never in production.
+- `APP_DEBUG=true` adds `exception`, `file`, `line` and `trace` to 500 answers: set
+  `APP_DEBUG=false` on every server (Marg warns when `APP_ENV` is not `local` or `testing`).
 - Your own Nest filters (`@UseFilters()`, or `APP_FILTER` in a module in `createApp({ imports })`;
   there is no main.ts) win over Marg's answer. To keep Marg's answer, extend `MargExceptionFilter`
   (from `marg/core`) instead of `BaseExceptionFilter` and call `super.catch(error, host)`. A filter

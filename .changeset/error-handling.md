@@ -2,9 +2,12 @@
 "marg": minor
 ---
 
+Upgrading from 0.2: see docs/guide/upgrading.md.
+
 - **One JSON shape for every error (breaking):** `{ "message": "…" }`, plus `errors` on a 422.
   Nest's `error` and `statusCode` keys are gone, so a 403 is now
-  `{ "message": "This action is unauthorized." }` and a 404 `{ "message": "No Post found." }`:
+  `{ "message": "This action is unauthorized." }` and `findOrFail(999)`'s 404
+  `{ "message": "No Post found with id 999." }`:
   **Nest's `error` and `statusCode` keys are gone from 403 and 404 answers** (and the others).
   Nest's own exceptions get it too (`throw new BadRequestException('Bad title')` →
   `{ "message": "Bad title" }`); other keys a Nest exception carries stay. **Nest's
@@ -22,12 +25,13 @@
 - **`HttpError` (marg/http):** an app's error with an HTTP status, like Laravel's
   `HttpException`: `class OutOfStock extends HttpError { override status = 409 }`, or
   `new HttpError(message, { status, headers })`. Its message shows for every status and its
-  headers (`Retry-After`) reach the answer. **A `status` field on a plain error no longer sets the
-  HTTP status: extend `HttpError` instead.** Errors from HTTP clients and SDKs (axios, the OpenAI
+  headers (`Retry-After`) reach the answer. **A `status` field on a plain error does not set the
+  HTTP status (it never did: 0.2 answered 500 too): extend `HttpError`.** Errors from HTTP clients and SDKs (axios, the OpenAI
   SDK) answer 500 "Server Error" and are reported. Any error class may have `render(request)` and
   `report(context)` methods.
 - **`APP_DEBUG=true` now does something:** 500 answers add `exception`, `file`, `line` and
-  `trace`. Start-up and `marg build` warn when it is on with `APP_ENV=production`.
+  `trace`. **Set `APP_DEBUG=false` on every server** (the 0.2 starter's `.env.example` had it
+  on). Start-up and `marg build` warn when it is on and `APP_ENV` is not `local` or `testing`.
 - **Web routes answer a browser with a simple HTML error page** (escaped); `/api` always answers
   JSON, and so do web routes when the client asks for JSON.
 - Your own Nest exception filters (`@UseFilters()`, `APP_FILTER`) still win over Marg's answer.

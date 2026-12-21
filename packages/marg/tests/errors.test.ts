@@ -6,6 +6,7 @@
  */
 import { join } from 'node:path'
 import { afterAll, beforeAll, beforeEach, describe, expect, test, vi } from 'vitest'
+import { checkAppParameters } from '../src/core/check-app.js'
 import type { RunningApp } from '../src/core/index.js'
 import { startAppWith } from '../src/core/start-app.js'
 import { type LoggedLine, LogManager } from '../src/log/logger.js'
@@ -544,8 +545,9 @@ describe('with APP_DEBUG=true', () => {
   })
 })
 
-describe('APP_DEBUG=true in production', () => {
-  test('start-up warns loudly', async () => {
+describe('APP_DEBUG=true on a server (APP_ENV not local or testing)', () => {
+  /** What start-up writes to stderr with these settings. */
+  async function startupOutput(env: Record<string, string>) {
     const lines: string[] = []
     const write = vi
       .spyOn(process.stderr, 'write')
@@ -555,39 +557,54 @@ describe('APP_DEBUG=true in production', () => {
       })
     let app: RunningApp | undefined
     try {
-      vi.stubEnv('APP_DEBUG', 'true')
-      vi.stubEnv('APP_ENV', 'production')
-      vi.stubEnv('LOG_CHANNEL', 'stderr')
+      for (const [name, value] of Object.entries({ ...env, LOG_CHANNEL: 'stderr' })) {
+        vi.stubEnv(name, value)
+      }
       ;({ app } = await startAppWith(join(appFolder, 'bootstrap/app.ts'), { port: 0 }, undefined))
     } finally {
       vi.unstubAllEnvs()
       write.mockRestore()
       await app?.close()
     }
-    const warning = lines.find((line) => line.includes('APP_DEBUG'))
-    expect(warning).toContain('WARNING')
-    expect(warning).toContain('APP_DEBUG=true in production')
+    return lines.join('')
+  }
+
+  test('start-up warns loudly in production and in staging (any server)', async () => {
+    for (const env of ['production', 'staging']) {
+      const output = await startupOutput({ APP_DEBUG: 'true', APP_ENV: env })
+      const warning = output.split('\n').find((line) => line.includes('APP_DEBUG=true'))
+      expect(warning).toContain('WARNING')
+      expect(warning).toContain(`APP_DEBUG=true with APP_ENV=${env}`)
+      expect(warning).toContain('Set APP_DEBUG=false on every server')
+    }
   })
 
-  test('not in other environments', async () => {
-    const lines: string[] = []
-    const write = vi
-      .spyOn(process.stderr, 'write')
-      .mockImplementation((chunk: string | Uint8Array) => {
-        lines.push(String(chunk))
-        return true
-      })
-    let app: RunningApp | undefined
+  test('not with APP_ENV=local or testing, nor with APP_DEBUG=false', async () => {
+    for (const env of [
+      { APP_DEBUG: 'true', APP_ENV: 'local' },
+      { APP_DEBUG: 'true', APP_ENV: 'testing' },
+      { APP_DEBUG: 'false', APP_ENV: 'staging' },
+    ]) {
+      expect(await startupOutput(env), JSON.stringify(env)).not.toContain('APP_DEBUG=true')
+    }
+  })
+
+  test('marg build’s checks warn too (staging)', async () => {
+    vi.stubEnv('APP_DEBUG', 'true')
+    vi.stubEnv('APP_ENV', 'staging')
     try {
-      vi.stubEnv('APP_DEBUG', 'true')
-      vi.stubEnv('APP_ENV', 'local')
-      vi.stubEnv('LOG_CHANNEL', 'stderr')
-      ;({ app } = await startAppWith(join(appFolder, 'bootstrap/app.ts'), { port: 0 }, undefined))
+      const warnings = await checkAppParameters({ directory: appFolder, extension: '.ts' })
+      expect(warnings[0]).toContain('APP_DEBUG=true with APP_ENV=staging')
     } finally {
       vi.unstubAllEnvs()
-      write.mockRestore()
-      await app?.close()
     }
-    expect(lines.join('')).not.toContain('APP_DEBUG=true in production')
+    vi.stubEnv('APP_DEBUG', 'true')
+    vi.stubEnv('APP_ENV', 'local')
+    try {
+      const warnings = await checkAppParameters({ directory: appFolder, extension: '.ts' })
+      expect(warnings.join('\n')).not.toContain('APP_DEBUG=true')
+    } finally {
+      vi.unstubAllEnvs()
+    }
   })
 })

@@ -55,6 +55,9 @@ try {
 A page request (`GET /dashboard`) that no route takes gets the app. So React Router and friends
 work. Unknown `/api/...` paths stay JSON 404s.
 
+Only a request that asks for HTML (a browser: `Accept: text/html`) gets the page: `curl
+http://localhost:3000/` (`Accept: */*`) gets a JSON 404 `{ "message": "Not Found" }`.
+
 ## Build and deploy
 
 ```bash

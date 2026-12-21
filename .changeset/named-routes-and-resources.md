@@ -2,6 +2,8 @@
 "marg": patch
 ---
 
+Upgrading from 0.2: see docs/guide/upgrading.md.
+
 - **Resource routes:** `Route.apiResource('/posts', PostController)` gives index, store, show,
   update and destroy; `Route.resource()` adds create and edit. Only the methods the controller has
   get a route; a controller with none of them (or a typo like `destory()`) stops start-up.

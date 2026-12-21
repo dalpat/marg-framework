@@ -48,6 +48,9 @@ marg start                    # listens on PORT
 | `CACHE_STORE`          | `database` (default) or `redis` (`REDIS_URL`)                                |
 | `LOG_FORMAT`           | `json` is handy for log services                                             |
 
+- **Set `APP_DEBUG=false` on every server** (production, staging, any other). With `true`, a 500
+  answer shows file paths and the stack trace to anyone; Marg warns at start-up and in
+  `marg build` when it is on and `APP_ENV` is not `local` or `testing`.
 - Real environment variables win over `.env`.
 - Changing `APP_KEY` logs everyone out.
 - In production, session cookies are `Secure` (HTTPS only). Set `SESSION_SECURE_COOKIE=false`
